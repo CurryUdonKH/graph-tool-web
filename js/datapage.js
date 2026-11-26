@@ -113,7 +113,7 @@ export function createDataPage(cfg) {
   };
 
   // 読み込みの欄と、ファイルごとの ⚙(シート・飛ばす行数・取り外し)
-  page.dropHTML = () => `<button type="button" id="drop"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 2h8v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M12 11v6m-3-3h6"/></svg><span class="drop-copy"><strong>＋ ファイルを追加</strong><span>Excel / CSV をドロップ・複数可</span></span></button>` + libraryHTML();
+  page.dropHTML = () => `<button type="button" id="drop" class="${sources().length ? "drop-compact" : ""}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 2h8v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M12 11v6m-3-3h6"/></svg><span class="drop-copy"><strong>ファイルを追加</strong>${sources().length ? "" : "<span>Excel / CSV をドロップ・複数可</span>"}</span></button>` + libraryHTML();
 
   // ---------------------------------------------------------------- ほかのグラフ・図で読み込んだファイルを使う
   // (手元版では、読み込んだファイルをどの画面でも使えた。その代わり)
@@ -151,35 +151,33 @@ export function createDataPage(cfg) {
     toast(`📁 「${name}」を使います`);
     page.changed(true);
   }
-  page.gearHTML = (f, fi) => {
-    let h = `<details class="gear"><summary>読み込み設定・取り外し</summary><div>`;
-    if (f.excel && (f.sheets || []).length > 1)
-      h += `<label class="fld2"><span>このデータのシートを変更</span><select data-f="${fi}" data-k="sheet">${opts(f.sheets.map(s => [s, s]), f.sheet)}</select></label>`;
-    if (f.range) h += `<div class="fld2"><span>使う範囲</span><b>${rangeLabel(f.range)}</b>(元のファイルで選んだ範囲${f.range.header ? "。1 行目が列の名前" : ""})</div>
-      <div class="grid2" style="margin-bottom:8px"><button class="btn" data-f="${fi}" data-k="showraw">範囲を選び直す</button>
-      <button class="btn" data-f="${fi}" data-k="unrange" title="列の名前の行を自動で探す読み方に戻します">自動に戻す</button></div>`;
-    else h += `<label class="fld2"><span>上から飛ばす行数</span><input type="number" min="0" max="100" value="${f.skip || 0}" data-f="${fi}" data-k="skip"></label>
-      <div class="sub" style="margin:-4px 0 8px">表の上にタイトルやメモの行があるときに増やします。列の名前が書いてある行が一番上に来るようにしてください。(変えると、表で直した所は元に戻ります)</div>
-      <button class="btn wide" style="margin-bottom:8px" data-f="${fi}" data-k="showraw">元のファイルを見て、範囲を選ぶ</button>`;
-    h += `<button class="btn wide danger" data-f="${fi}" data-k="remove">このファイルを外す</button></div></details>`;
-    if (f.excel && (f.sheets || []).length > 1) {
-      h += `<details class="gear sheet-add"><summary>＋ 別シートを追加</summary><div><label class="fld2"><span>別シートを重ねる</span><select data-f="${fi}" data-k="sheet-add-pick" aria-label="${esc(f.name)}から追加するシート">${opts(f.sheets.filter(s => s !== f.sheet).map(s => [s,s]), "")}</select></label>
-        <button class="btn wide" data-f="${fi}" data-k="sheet-add">このシートを追加</button><p class="sub">今のシートを残して追加します。</p></div></details>`;
-    }
-    return h;
-  };
-  page.howtoHTML = () => `<details class="gear"><summary>ファイルの作り方</summary><div class="sub">
-    ・1 行目に列の名前(例:<code>時間 [s]</code>、<code>温度 [℃]</code>)<br>・2 行目から数値<br>・1 列に 1 種類のデータ<br>
-    ・「1,200」や全角の数字も、自動で数値として読みます<br>・CSV の文字コード(UTF-8 / Shift_JIS)は自動で見分けます<br>
-    ・表の上にタイトルやメモの行があっても、列の名前の行を自動で探します</div></details>`;
+  const hasOtherSheets = f => f.excel && (f.sheets || []).some(sheet => sheet !== f.sheet);
+  page.sheetPickerHTML = (f, fi) => hasOtherSheets(f)
+    ? `<label class="fld2 source-sheet-picker"><span>使用するシート</span><select data-f="${fi}" data-k="sheet">${opts(f.sheets.map(s => [s, s]), f.sheet)}</select></label>`
+    : "";
+  page.addSheetHTML = (f, fi) => hasOtherSheets(f) ? `<div class="source-add-sheet">
+    <label class="fld2"><span>別シートから追加</span><select data-f="${fi}" data-k="sheet-add-pick" aria-label="${esc(f.name)}から追加するシート">
+      <option value="">シートを選ぶ</option>${opts(f.sheets.filter(s => s !== f.sheet).map(s => [s, s]), "")}
+    </select></label>
+    <button type="button" class="btn" data-f="${fi}" data-k="sheet-add" disabled>このシートを追加</button>
+  </div>` : "";
+  page.sourceReadingHTML = (f, fi) => f.range
+    ? `<div class="source-reading-range"><span>使用中の範囲 <strong>${rangeLabel(f.range)}</strong></span>
+        <button type="button" class="source-text-button" data-f="${fi}" data-k="unrange" title="列の名前の行を自動で探す読み方に戻す">自動読み込みに戻す</button></div>`
+    : `<label class="fld2"><span>上から飛ばす行数</span><input type="number" min="0" max="100" value="${f.skip || 0}" data-f="${fi}" data-k="skip">
+        <small class="sub">列名が最初の行になるように調整します。</small></label>`;
 
   function bindFiles(body) {
     const drop = $("drop");
     if (drop) drop.onclick = () => $("f_data").click();
     if ($("lib_use")) $("lib_use").onclick = () => useLibrary(+$("lib_pick").value);
+    body.querySelectorAll("[data-k=sheet-add-pick]").forEach(pick => pick.addEventListener("change", () => {
+      body.querySelector(`[data-k="sheet-add"][data-f="${pick.dataset.f}"]`).disabled = !pick.value;
+    }));
     body.querySelectorAll("[data-k=sheet-add]").forEach(button => button.addEventListener("click", async () => {
       const originalState = page.S, f = originalState.files[+button.dataset.f];
       const sheet = body.querySelector(`[data-k="sheet-add-pick"][data-f="${button.dataset.f}"]`).value;
+      if (!sheet || !f) return;
       button.disabled = true;
       try {
         const rows = await readRows(f, sheet);
@@ -190,6 +188,8 @@ export function createDataPage(cfg) {
         if (cfg.onFilesAdded) cfg.onFilesAdded(page, [added.name]);
         toast(`「${sheet}」を別のデータとして追加しました`);
         page.changed(true);
+        [...body.querySelectorAll(".file-card")].find(card => card.dataset.name === added.name)
+          ?.querySelector("summary")?.focus();
       } catch (err) { dialog("シートを追加できませんでした", `<p>${esc(err.message || err)}</p>`); }
       finally { button.disabled = false; }
     }));
@@ -215,7 +215,7 @@ export function createDataPage(cfg) {
       page.changed(true);
     }));
     body.querySelectorAll("[data-k=range-add]").forEach(n => n.addEventListener("click", e => showRaw(page.S.files[+e.currentTarget.dataset.f], true)));
-    body.querySelectorAll("[data-k=showraw]").forEach(n => n.addEventListener("click", e => showRaw(page.S.files[+e.target.dataset.f])));
+    body.querySelectorAll("[data-k=showraw]").forEach(n => n.addEventListener("click", e => showRaw(page.S.files[+e.currentTarget.dataset.f])));
     body.querySelectorAll("[data-k=remove]").forEach(n => n.addEventListener("click", e => {
       const f = page.S.files[+e.target.dataset.f];
       page.S.files = page.S.files.filter(x => x !== f);
@@ -328,12 +328,15 @@ export function createDataPage(cfg) {
   let drag = null;         // ドラッグを始めた所 { ar, ac }
   addEventListener("mouseup", () => { drag = null; });
   addEventListener("blur", () => { drag = null; });
-  function showRaw(f, asNew = false) {
+  async function showRaw(f, asNew = false) {
+    if (!f) return;
     addingRange = asNew; addSelection = false;
     page.dataTab = sources().indexOf(f); page.dataMode = "raw"; sel = !asNew && f.range ? clone(f.range) : null;
     $("data_box").open = true;
-    renderDataTable();
-    $("data_box").scrollIntoView({ behavior: "smooth", block: "start" });
+    await renderDataTable();
+    if (sources()[page.dataTab] !== f || page.dataMode !== "raw") return;
+    $("data_box").scrollIntoView({ block: "start" });
+    $("raw_address")?.focus({ preventScroll: true });
   }
   const norm = q => ({ r0: Math.min(q.ar, q.br), r1: Math.max(q.ar, q.br), c0: Math.min(q.ac, q.bc), c1: Math.max(q.ac, q.bc) });
 

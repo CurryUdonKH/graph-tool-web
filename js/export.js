@@ -37,7 +37,8 @@ export async function buildSVG(prims, box, maxWidthPt = null) {
   const scale = Number.isFinite(maxWidthPt) && maxWidthPt > 0 ? Math.min(1, maxWidthPt / b.w) : 1;
   const w = b.w * scale, h = b.h * scale;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${f2(w)}pt" height="${f2(h)}pt" viewBox="${f2(b.x)} ${f2(b.y)} ${f2(b.w)} ${f2(b.h)}">${primsMarkup(prims, true)}</svg>`;
-  return { svg, w, h };
+  const white = `<rect x="${f2(b.x)}" y="${f2(b.y)}" width="${f2(b.w)}" height="${f2(b.h)}" fill="#fff"/>`;
+  return { svg, whiteSVG: svg.replace(">", ">" + white), w, h };
 }
 
 export const MIME = { pdf: "application/pdf", png: "image/png", svg: "image/svg+xml" };
@@ -52,19 +53,28 @@ export function download(blob, filename) {
 }
 
 // 書き出すファイルの中身を作る。r は buildSVG() の結果。PNG は 300 dpi(1 pt = 300/72 ピクセル)、背景は白
-export async function makeBlob(fmt, r, dpi = 300) {
-  if (fmt === "svg") return new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + r.svg], { type: MIME.svg });
+export const pngDimensions = (r, dpi) => ({ width: Math.ceil(r.w * dpi / 72), height: Math.ceil(r.h * dpi / 72) });
+export const fitsPng = ({ width, height }) => width <= 16384 && height <= 16384 && width * height <= 16777216;
+
+export async function makeBlob(fmt, r, dpi = 300, transparent = fmt === "svg") {
+  if (fmt === "svg") return new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + (transparent ? r.svg : r.whiteSVG)], { type: MIME.svg });
   if (fmt === "png") {
-    const k = dpi / 72, img = new Image();
+    const size = pngDimensions(r, dpi);
+    if (!fitsPng(size)) throw new Error("PNGの範囲が大きすぎます。標準解像度かSVGを選んでください。");
+    const img = new Image();
     const url = URL.createObjectURL(new Blob([r.svg], { type: MIME.svg }));
     try {
       await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("画像にできませんでした")); img.src = url; });
       const c = document.createElement("canvas");
-      c.width = Math.ceil(r.w * k); c.height = Math.ceil(r.h * k);
+      c.width = size.width; c.height = size.height;
       const g = c.getContext("2d");
-      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      if (!g) throw new Error("PNGを作成できませんでした。");
+      if (!transparent) { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }
       g.drawImage(img, 0, 0, c.width, c.height);
-      return await new Promise(res => c.toBlob(res, MIME.png));
+      return await new Promise((resolve, reject) => c.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error("PNGを作成できませんでした。SVGでお試しください。"));
+      }, MIME.png));
     } finally { URL.revokeObjectURL(url); }
   }
   // PDF

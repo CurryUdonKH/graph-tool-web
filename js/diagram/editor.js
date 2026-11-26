@@ -1,3 +1,6 @@
+import { aliases, categories, circuitSections, matchesTool } from "./catalog.mjs";
+import { arrange, loadDagre } from "./auto-layout.mjs";
+import { logicNetwork, stepLogic } from "./simulation.mjs";
 import { worldPoint, zoomView, panView, fitView } from "./viewport.mjs";
 import { attachCircuitEnds, circuitEditHandles } from "./circuit-edit.mjs";
 import { cleanupCircuitJunctions } from "./circuit-cleanup.mjs";
@@ -577,7 +580,7 @@ function buildPrims() {
       const e = s;
       if (!edgeOk(e)) continue;
       const g = edgeGeom(e);
-      out.push({ k: "path", cmds: g.cmds, lw: e.lw, dash: !!e.dash });
+      out.push({ k: "path", cmds: g.cmds, lw: e.lw, dash: !!e.dash, edgeId: e.id });
       if (e.arrow !== "none") out.push(headPrim(e, g.end, g.endFrom));
       if (e.arrow === "both") out.push(headPrim(e, g.start, g.startFrom));
       if (e.label) out.push({ k: "text", x: g.label.x, y: g.label.y, s: e.label, size: e.fontSize, ha: "center", va: "center", styles: e.textStyles, src: e.id });
@@ -657,7 +660,7 @@ function viewSize() {
   const wr = $("wrap");
   return {x:S.view.x, y:S.view.y, w:Math.max(1,wr.clientWidth)/S.zoom, h:Math.max(1,wr.clientHeight)/S.zoom};
 }
-function render() {
+function render({ keepProperties = false } = {}) {
   svg.innerHTML = "";
   S.mathErr = [];
   const d = S.doc, vs = viewSize();
@@ -679,7 +682,9 @@ function render() {
     el("image", { href: u.src, x: u.x, y: u.y, width: u.w, height: u.h, opacity: u.opacity ?? 0.4, preserveAspectRatio: "none" });
   const layer = el("g", {});
   for (const p of buildPrims()) {
-    const st = { stroke: p.stroke || "#000", "stroke-width": p.lw, "stroke-dasharray": p.dash ? `${p.lw * 5} ${p.lw * 3}` : null,
+    const signal = p.edgeId != null && signalStyle(p.edgeId);
+    const st = { stroke: signal ? signal.color : p.stroke || "#000", "stroke-width": signal ? Math.max(p.lw, signal.width) : p.lw,
+                 "stroke-dasharray": signal ? signal.dash || null : p.dash ? `${p.lw * 5} ${p.lw * 3}` : null,
                  fill: p.fill || "none", "stroke-linecap": "round", "stroke-linejoin": "round" };
     if (p.k === "image") el("image", {href:p.src, x:p.x, y:p.y, width:p.w, height:p.h, preserveAspectRatio:"none"}, layer);
     else if (p.k === "ellipse") el("ellipse", { cx: p.cx, cy: p.cy, rx: p.rx, ry: p.ry, ...st }, layer);
@@ -688,7 +693,7 @@ function render() {
     else if (p.k === "text" && p.src !== S.editing) drawText(p, layer);   // 編集中の文字は入力欄の方だけ見せる
   }
   drawOverlay();
-  updateUI();
+  updateUI(keepProperties);
 }
 function drawOverlay() {
   const A = "#2a78d6";
@@ -697,7 +702,16 @@ function drawOverlay() {
     el("rect", { x: u.x, y: u.y, width: u.w, height: u.h, fill: "none", stroke: "#eda100", "stroke-width": px(2), "stroke-dasharray": `${px(6)} ${px(4)}` });
     el("rect", { x: u.x + u.w - px(7), y: u.y + u.h - px(7), width: px(14), height: px(14), fill: "#fff", stroke: "#eda100", "stroke-width": px(2) });
   }
-  for (const g of S.guides) el("line", { ...g, stroke: "#e34948", "stroke-width": 1, "stroke-dasharray": "4 3" });
+  for (const g of S.guides) el("line", { ...g, stroke: "#e34948", "stroke-width": px(1), "stroke-dasharray": `${px(4)} ${px(3)}` });
+  const sim = S.simulation;
+  if (sim?.mode === "state") {
+    const state = get(sim.current);
+    if (state) {
+      const c = ctr(state), pad = px(5);
+      el("ellipse", { cx: c.x, cy: c.y, rx: state.w / 2 + pad, ry: state.h / 2 + pad,
+        fill: "none", stroke: "#087b61", "stroke-width": px(3), "pointer-events": "none" });
+    }
+  }
   const one = S.sel.length === 1 ? get(S.sel[0]) : null;
   for (const it of selItems()) {
     if (isShape(it)) {
@@ -841,10 +855,23 @@ function handleAt(p) {
 }
 
 // ------------------------------------------------------------------ 履歴
-function pushHist() { S.hist.push(JSON.stringify(S.doc)); if (S.hist.length > 200) S.hist.shift(); S.fut = []; }
-function undo() { if (!S.hist.length) return; S.fut.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.hist.pop()); afterJump(); }
-function redo() { if (!S.fut.length) return; S.hist.push(JSON.stringify(S.doc)); S.doc = JSON.parse(S.fut.pop()); afterJump(); }
-function afterJump() { S.sel = S.sel.filter(get); S.circuitLastGood = JSON.stringify(S.doc); S.circuitError = ""; render(); push(); }
+function restoreCommitted() {
+  S.doc = JSON.parse(S.committed);
+  S.sel = S.sel.filter(get);
+  S.splitPending = false;
+}
+function jumpHistory(from, to) {
+  if (!from.length || S.drag || S.splitPending) return;
+  to.push(S.committed);
+  S.committed = from.pop();
+  restoreCommitted();
+  S.circuitError = "";
+  syncSimulation();
+  render();
+  onChange();
+}
+const undo = () => jumpHistory(S.hist, S.fut);
+const redo = () => jumpHistory(S.fut, S.hist);
 // 直角線(配線)が斜めにならないように直す。両端の近くの曲がり角をずらし、それでもだめなら引き直す
 const aligned = (a, b) => Math.abs(a.x - b.x) < 0.5 || Math.abs(a.y - b.y) < 0.5;
 function detachWireEnds() {   // 配線の端が文字・四角・楕円などにつながっていたら、その場の点として外す
@@ -1023,7 +1050,7 @@ function circuitGeometryValid() {
   return true;
 }
 function commit() {
-  const previous = S.circuitLastGood ? JSON.parse(S.circuitLastGood).items : [];
+  const previous = S.committed ? JSON.parse(S.committed).items : [];
   attachCircuitEnds(S.doc.items, previous);
   const detached = new Set(previous.filter(e => e.circuitWire).flatMap(e => {
     const current = get(e.id);
@@ -1032,11 +1059,21 @@ function commit() {
   S.doc.items = cleanupCircuitJunctions(S.doc.items, refPt, detached);
   detachWireEnds(); autoAttach(); normalizeWires(true); restructureWires();
   if (!circuitGeometryValid()) {
-    if (S.circuitLastGood) S.doc = JSON.parse(S.circuitLastGood);
+    restoreCommitted();
     S.circuitError = "配線や接続点が重なり、つながり方が曖昧になるため操作を取り消しました。";
     render(); return;
   }
-  S.circuitError = ""; S.circuitLastGood = JSON.stringify(S.doc); render(); push();
+  S.circuitError = "";
+  const next = JSON.stringify(S.doc);
+  if (next !== S.committed) {
+    S.hist.push(S.committed);
+    if (S.hist.length > 200) S.hist.shift();
+    S.fut = [];
+    S.committed = next;
+    syncSimulation();
+    onChange();
+  }
+  render();
 }   // つなぎ直しは操作が終わったときだけ
 
 // ------------------------------------------------------------------ マウス
@@ -1115,7 +1152,7 @@ function finishCircuitWire(to, destinationBranch = null) {
   try { apply(); valid = circuitGeometryValid(); } catch (error) { S.circuitError = error.message; }
   S.doc = JSON.parse(before);
   if (!valid) { S.circuitError = "線や端子・部品に重なっています。分岐は接続点を置き、経路を変えるか Esc で取り消してください。"; render(); return false; }
-  pushHist(); const e = apply(); S.circuitDraft = null; S.sel = [e.id]; S.tool = "select";
+  const e = apply(); S.circuitDraft = null; S.sel = [e.id]; S.tool = "select";
   if (lastDown) circuitCompleted = { ...lastDown, t: performance.now() };
   commit(); return true;
 }
@@ -1185,7 +1222,7 @@ function splitWire(hit) {   // 配線を hit.q で 2 本に分け、そこに接
 function startPoint(p) {    // 線の始点:配線の途中(分岐)> 図形(端子)> 自由な点(図形のすぐそばでは図形が優先)
   if (S.tool === "wire") {
     const w = wireAt(p);
-    if (w) { if (!S.histPushed) pushHist(); S.histPushed = true; return splitWire(w); }
+    if (w) { S.splitPending = true; return splitWire(w); }
     return pinAt(p) || snapP(p);
   }   // 配線:端子・接続点、なければグリッドの点
   return endpointAt(p);
@@ -1288,12 +1325,11 @@ function wirePts() {        // 配線を描いている途中の点(プレビュ
 }
 function finishWire(tg) {
   const d = S.wdraft; S.wdraft = null;
-  if (!S.histPushed) pushHist();
-  S.histPushed = false;
+  S.splitPending = false;
   const to = tg.wire ? splitWire(tg.wire) : tg.end;
   const start = refPt(d.from), last = d.pts.length ? d.pts[d.pts.length - 1] : start, T = refPt(to);
   const corners = d.pts.length ? [...d.pts, ...route(last, T, null, endDir(to))] : routeWire(d.from, to, start, T);
-  if (to.id == null && d.from.id == null && dist(start, T) < 1) { render(); return; }
+  if (to.id == null && d.from.id == null && dist(start, T) < 1) { restoreCommitted(); render(); return; }
   const e = { id: S.doc.nextId++, type: "edge", style: "elbow", from: d.from, to, points: simplify(start, corners, T),
               label: "", fontSize: 18, lw: LINE_LW, arrow: "none", dash: false, wire: true, terminalEnds: "auto" };
   S.doc.items.push(e);
@@ -1311,22 +1347,26 @@ function orth(last, p) {
 }
 
 let lastDown = null, circuitCompleted = null;
+document.addEventListener("pointerdown", event => {
+  if (!S.splitPending || event.target.closest("#wrap")) return;
+  restoreCommitted();
+  S.drag = null; S.draft = null; S.wdraft = null; S.guides = [];
+  render();
+}, true);
 svg.addEventListener("mousedown", ev => {
   if (ev.button === 1 || (ev.button === 0 && S.space)) {   // スペース+ドラッグ / ホイールを押してドラッグ → 画面を動かす
     ev.preventDefault();
-    closeEditor(true);
+    if (S.editing != null) return;
     S.drag = { kind: "pan", sx: ev.clientX, sy: ev.clientY, view: {...S.view} };
     setCursor("grabbing"); return;
   }
-  if (ev.button !== 0) return;
+  if (ev.button !== 0 || S.simulation) return;
   const p = ptOf(ev); S.mouse = p;
-  const previousFuture = S.fut;
   const u = S.doc.underlay;
   if (S.underEdit && u && u.src) {            // 下絵の位置・大きさを調整中
     const corner = Math.hypot(p.x - (u.x + u.w), p.y - (u.y + u.h)) < px(12);
     if (corner || (p.x >= u.x && p.x <= u.x + u.w && p.y >= u.y && p.y <= u.y + u.h)) {
-      pushHist();
-      S.drag = { kind: corner ? "uresize" : "umove", start: p, orig: { ...u }, moved: false, previousFuture };
+          S.drag = { kind: corner ? "uresize" : "umove", start: p, orig: { ...u }, moved: false };
     }
     return;
   }
@@ -1337,14 +1377,14 @@ svg.addEventListener("mousedown", ev => {
   circuitCompleted = null;
   const wireDouble = S.tool === "circuit-wire" && S.circuitDraft;
   if (wireDouble ? circuitDoubleClick(lastDown, { t: now, x: ev.clientX, y: ev.clientY }) : lastDown && now - lastDown.t < 450 && Math.hypot(ev.clientX - lastDown.x, ev.clientY - lastDown.y) < 6) {
-    closeEditor(true); onDouble(p); lastDown = null; return;
+    ev.preventDefault(); closeEditor(true); onDouble(p); lastDown = null; return;
   }
   lastDown = { t: now, x: ev.clientX, y: ev.clientY };
   closeEditor(true);
   const t = S.tool;
   if (t === "select") {
     const h = handleAt(p);
-    if (h) { pushHist(); S.drag = { kind: "handle", h, moved: false, previousFuture }; return; }
+    if (h) { S.drag = { kind: "handle", h, moved: false }; return; }
     const hit = hitTest(p);
     if (hit) {
       const id = hit.item.id;
@@ -1357,11 +1397,10 @@ svg.addEventListener("mousedown", ev => {
       const chain = !isShape(it) && isWire(it) ? wireChain(it) : null;
       const freeLine = !isShape(it) && (chain ? chain.free : (it.from.id == null && it.to.id == null));
       const slide = !isShape(it) && S.sel.length === 1 && !freeLine && !ev.altKey && (it.style === "elbow" || it.from.id != null || it.to.id != null);
-      if (hit.label && S.sel.length === 1) { pushHist(); S.drag = { kind: "handle", h: { k: "label", item: it, g: edgeGeom(it) }, moved: false }; }
+      if (hit.label && S.sel.length === 1) { S.drag = { kind: "handle", h: { k: "label", item: it, g: edgeGeom(it) }, moved: false }; }
       else if (slide && segDragStart(it, p)) { /* つながった線は、端を残して伸び縮みさせる */ }
       else {
-        pushHist();
-        const ids = chain && S.sel.length === 1 ? [...chain.edges, ...chain.dots] : null;   // 折れ線はまとめて動かす(⌥ のときは端子から外して)
+              const ids = chain && S.sel.length === 1 ? [...chain.edges, ...chain.dots] : null;   // 折れ線はまとめて動かす(⌥ のときは端子から外して)
         S.drag = { kind: "move", start: p, orig: JSON.stringify(S.doc), moved: false, ids };
       }
     } else {
@@ -1389,10 +1428,10 @@ svg.addEventListener("mousedown", ev => {
   } else if (DEF[t]) {
     S.drag = { kind: "create", start: snapP(p) };
   } else if (t === "straight" || t === "curve") {
-    S.histPushed = false;
+    S.splitPending = false;
     S.drag = { kind: "edge", from: t === "straight" ? startPoint(p) : endpointAt(p), start: p };
   } else if (t === "wire") {
-    if (!S.wdraft) { S.histPushed = false; S.wdraft = { from: startPoint(p), pts: [] }; }
+    if (!S.wdraft) { S.splitPending = false; S.wdraft = { from: startPoint(p), pts: [] }; }
     else {
       const tg = wireTarget(p);
       const startShape = S.wdraft.from.id;
@@ -1402,7 +1441,7 @@ svg.addEventListener("mousedown", ev => {
       else { const pts = wirePts(); S.wdraft.pts.push(...pts.slice(S.wdraft.pts.length + 1)); }   // そこを通る
     }
   } else if (t === "elbow") {
-    if (!S.draft) { S.histPushed = false; S.draft = { from: startPoint(p), pts: [] }; }
+    if (!S.draft) { S.splitPending = false; S.draft = { from: startPoint(p), pts: [] }; }
     else {
       const s = S.doc.snapEdge ? nearShape(p) : null;
       if (s && !S.draft.pts.length && s.id === S.draft.from.id) { /* 始点の図形をもう一度クリック → 何もしない */ }
@@ -1410,7 +1449,6 @@ svg.addEventListener("mousedown", ev => {
       else { const pts = draftPts(); S.draft.pts.push(pts[pts.length - 1]); }
     }
   }
-  if (S.drag) S.drag.previousFuture = previousFuture;
   render();
 });
 window.addEventListener("mousemove", ev => {
@@ -1451,8 +1489,8 @@ window.addEventListener("mouseup", ev => {
   }
   if (d.kind === "create") { createShape(d.start, snapP(p)); return; }
   if (d.kind === "edge") { createEdge(d.from, endpointAt(p), d.start, p); return; }
-  if (d.kind === "handle" && d.h.k !== "label" && (d.h.k === "start" || d.h.k === "end")) dropEndpoint(d, p);
-  if (!d.moved) { if (d.previousFuture) S.fut = d.previousFuture; const prev = S.hist.pop(); if (d.kind === "seg" && prev) S.doc = JSON.parse(prev); render(); return; }
+  if (!d.moved) { if (d.kind === "seg") restoreCommitted(); render(); return; }
+  if (d.kind === "handle" && ["start", "end"].includes(d.h.k)) dropEndpoint(d, p);
   commit();
 });
 // ダブルクリック:クリックのたびに図を描き直すので、ブラウザの dblclick は届かない。自分で判定する。
@@ -1468,7 +1506,7 @@ function onDouble(p) {
   if (S.wdraft) {
     if (S.wdraft.pts.length) { const last = S.wdraft.pts.pop(); finishWire({ end: { x: last.x, y: last.y }, pt: last, dir: null }); return; }
     S.wdraft = null;
-    if (S.histPushed) { S.histPushed = false; undo(); S.fut.pop(); }
+    if (S.splitPending) restoreCommitted();
   }
   if (S.tool === "wire") { render(); return; }   // 配線中のダブルクリックで、下の文字が編集にならないように
   if (S.draft && S.draft.pts.length) { finishElbow(snapP(orth([refPt(S.draft.from), ...S.draft.pts].slice(-1)[0], p))); return; }
@@ -1476,7 +1514,11 @@ function onDouble(p) {
   S.drag = null;
   const hit = hitTest(p);   // どの道具を選んでいても、ダブルクリックで文字を編集できる
   if (hit) { S.tool = "select"; S.sel = [hit.item.id]; render(); if (!hit.item.circuitWire && !["circuit", "circuit-junction"].includes(hit.item.type)) openEditor(hit.item); }
-  else render();
+  else if (S.tool === "select") {
+    S.tool = "ellipse";
+    const center = snapP(p);
+    createShape(center, center);
+  } else render();
 }
 
 // ---- つながった線をつかんで動かす:端はそのまま、つかんだ所だけ動かして前後を伸び縮みさせる
@@ -1499,7 +1541,7 @@ function wireChain(e) {
 function segDragStart(e, p) {
   const g = edgeGeom(e);
   if (e.style === "curve") {                    // 曲線:つかんだ所に合わせて曲がり方を変える(両端は動かない)
-    pushHist(); freezeEnds(e);
+    freezeEnds(e);
     const g2 = edgeGeom(e);
     S.drag = { kind: "seg", e, curve: true, start: p, mid0: g2.mid, c1: e.c1 && { ...e.c1 }, c2: e.c2 && { ...e.c2 }, moved: false };
     return true;
@@ -1511,7 +1553,6 @@ function segDragStart(e, p) {
   const A = pts[bi], B = pts[bi + 1];
   const horiz = Math.abs(A.y - B.y) < 0.5, vert = Math.abs(A.x - B.x) < 0.5;
   if (!horiz && !vert) return false;             // 斜めの直線は今までどおり
-  pushHist();
   // 端が接続点なら、点ごと動かす(点につながったほかの線が伸び縮みする)
   const dotOf = end => { const sh = end.id != null ? get(end.id) : null; return sh && sh.type === "dot" ? { id: sh.id, x: sh.x, y: sh.y } : null; };
   S.drag = { kind: "seg", e, i: bi, horiz, start: p, pts0: pts.map(q => ({ ...q })), from0: { ...e.from }, to0: { ...e.to },
@@ -1574,7 +1615,7 @@ function dragMoveInner(d, p) {
   }
   if (d.kind === "move") {
     const dx0 = p.x - d.start.x, dy0 = p.y - d.start.y;
-    if (!d.moved && Math.hypot(dx0, dy0) < 3) return;
+    if (!d.moved && Math.hypot(dx0, dy0) < px(3)) return;
     if (!d.moved) {
       const moving = d.ids || S.sel;
       const keep = new Set(moving.filter(id => isShape(get(id))));
@@ -1582,7 +1623,7 @@ function dragMoveInner(d, p) {
       d.orig = JSON.stringify(S.doc);          // 外したあとの位置を基準に動かす
     }
     d.moved = true;
-    const orig = JSON.parse(d.orig), O = id => orig.items.find(i => i.id === id);
+    const orig = JSON.parse(d.orig);
     const sel = new Set(d.ids || S.sel), selShapes = orig.items.filter(i => sel.has(i.id) && isShape(i));
     let dx = dx0, dy = dy0;
     S.guides = [];
@@ -1594,54 +1635,14 @@ function dragMoveInner(d, p) {
       // 縁への吸着はグリッドと独立。近い縁や中心があれば優先する。
       if (S.doc.snapEdge) {
         const result = snapToGuides({ x: s0.x + dx, y: s0.y + dy }, { x: tx, y: ty }, s0,
-          shapes().filter(s => !sel.has(s.id)), px(7));
+          shapes().filter(s => !sel.has(s.id) && !hiddenDot(s)), px(7));
         tx = result.x; ty = result.y;
         if (result.guideX != null) S.guides.push({ x1: result.guideX, y1: S.view.y, x2: result.guideX, y2: S.view.y + S.vh });
         if (result.guideY != null) S.guides.push({ x1: S.view.x, y1: result.guideY, x2: S.view.x + S.vw, y2: result.guideY });
       }
       dx = tx - s0.x; dy = ty - s0.y;
     } else { dx = snapV(dx); dy = snapV(dy); }
-    for (const id of sel) {
-      const it = get(id), o = O(id);
-      if (!it || !o) continue;
-      if (isShape(it)) { it.x = o.x + dx; it.y = o.y + dy; }
-      else {
-        if (it.from.id == null) { it.from.x = o.from.x + dx; it.from.y = o.from.y + dy; }
-        if (it.to && it.to.id == null && it.style !== "loop") { it.to.x = o.to.x + dx; it.to.y = o.to.y + dy; }
-        if (it.points) it.points = o.points.map(q => ({ x: q.x + dx, y: q.y + dy }));
-      }
-    }
-    // 選んだ図形につながっている直角の線は、曲がり角も一緒に動かす
-    for (const e of edges()) {
-      if (sel.has(e.id) || e.style !== "elbow" || !(e.points || []).length) continue;
-      const o = O(e.id); if (!o?.points?.length) continue;
-      const fs = sel.has(e.from.id), ts = sel.has(e.to.id);
-      if (fs && ts) e.points = o.points.map(q => ({ x: q.x + dx, y: q.y + dy }));
-      else if (fs || ts) {
-        e.points = o.points.map(q => ({ ...q }));
-        const i = fs ? 0 : e.points.length - 1, endO = refPtIn(orig, fs ? o.from : o.to), q = o.points[i];
-        if (Math.abs(q.y - endO.y) < 1) e.points[i].y = q.y + dy;   // 横の線 → 高さを合わせる
-        if (Math.abs(q.x - endO.x) < 1) e.points[i].x = q.x + dx;   // 縦の線 → 横位置を合わせる
-      }
-    }
-    // 配線は曲がり角で分かれている(見えない ● でつながっている)。選んだ図形につながった区間が横なら、
-    // その先の曲がり角も一緒に上下に(縦なら左右に)動かして、区間の向きを保つ。
-    // (こうしないと、動かすたびに区間が斜めになって新しい曲がり角ができ、折れ曲がる所が毎回変わってしまう)
-    const corner = id => {   // 自動でできた、線が 2 本だけの曲がり角(選んでいないもの)
-      const s = id != null ? get(id) : null;
-      return s && s.type === "dot" && s.auto && !sel.has(id) && edges().filter(x => x.from.id === id || x.to.id === id).length === 2 ? s : null;
-    };
-    for (const e of edges()) {
-      if (!isWire(e) || sel.has(e.id) || (e.points || []).length) continue;
-      for (const [mine, other] of [["from", "to"], ["to", "from"]]) {
-        if (!sel.has(e[mine].id)) continue;
-        const dot = corner(e[other].id), oe = O(e.id), od = dot && O(dot.id);
-        if (!dot || !oe || !od) continue;
-        const pa = refPtIn(orig, oe[mine]), pb = refPtIn(orig, oe[other]);
-        if (Math.abs(pa.y - pb.y) < 0.5 && Math.abs(pa.x - pb.x) >= 0.5) dot.y = od.y + dy;        // 横の区間 → 角を上下に
-        else if (Math.abs(pa.x - pb.x) < 0.5 && Math.abs(pa.y - pb.y) >= 0.5) dot.x = od.x + dx;   // 縦の区間 → 角を左右に
-      }
-    }
+    translateSelection(orig, sel, dx, dy);
   } else if (d.kind === "handle") {
     const h = d.h, it = h.item;
     d.moved = true;
@@ -1746,7 +1747,7 @@ function createShape(a, b) {
     if (hit && dist(hit.q, c) < 1) {
       const g = edgeGeom(hit.e);
       if (dist(hit.q, g.start) > 1 && dist(hit.q, g.end) > 1) {
-        pushHist(); const at = splitWire(hit); S.sel = [at.id]; setTool("select"); commit(); return;
+        const at = splitWire(hit); S.sel = [at.id]; setTool("select"); commit(); return;
       }
     }
   }
@@ -1765,8 +1766,7 @@ function createShape(a, b) {
       if ((atStart && e.from.id != null) || (atEnd && e.to.id != null)) {
         S.circuitError = "部品の端子には接続点を重ねられません。配線の途中を選んでください。"; render(); return;
       }
-      pushHist();
-      const dot = { id: S.doc.nextId++, type: t, ...def, x: q.x - def.w / 2, y: q.y - def.h / 2 };
+          const dot = { id: S.doc.nextId++, type: t, ...def, x: q.x - def.w / 2, y: q.y - def.h / 2 };
       S.doc.items.push(dot);
       if (atStart) e.from = { id: dot.id };
       else if (atEnd) e.to = { id: dot.id };
@@ -1779,7 +1779,6 @@ function createShape(a, b) {
       S.sel = [dot.id]; setTool("select"); commit(); return;
     }
   }
-  pushHist();
   const s = { id: S.doc.nextId++, type: t, ...def };
   if (t === "gate") { s.kind = S.gateKind || "and"; if (s.kind === "dff") s.dffv = 2; }
   const fit = v => S.doc.snap ? Math.max(S.doc.grid, Math.round(v / S.doc.grid) * S.doc.grid) : v;
@@ -1802,9 +1801,8 @@ function createShape(a, b) {
   if (!["gate", "dot", "point", "circuit", "circuit-junction"].includes(t)) openEditor(s);
 }
 function createEdge(from, to, start, p) {
-  if (dist(start, p) < 10) { if (S.histPushed) { S.histPushed = false; undo(); S.fut.pop(); } else render(); return; }   // クリックしただけ(分岐も取り消す)
-  if (!S.histPushed) pushHist();
-  S.histPushed = false;
+  if (dist(start, p) < px(10)) { if (S.splitPending) restoreCommitted(); render(); return; }   // クリックしただけ(分岐も取り消す)
+  S.splitPending = false;
   const e = { id: S.doc.nextId++, type: "edge", style: S.tool, from, to, label: "", fontSize: 18, lw: LINE_LW, arrow: "end", dash: false, ...lastHead() };
   if (S.tool === "curve") e.bend = 40;
   if (from.id != null && from.id === to.id) makeLoop(e);
@@ -1835,9 +1833,8 @@ function finishElbow(to) {
       : to.ang != null ? Math.abs(Math.cos(to.ang)) > 0.7 : (to.ax === 0 || to.ax === 1);
     if (Math.abs(last.x - e.x) > 1 && Math.abs(last.y - e.y) > 1) pts.push(sideways ? { x: last.x, y: e.y } : { x: e.x, y: last.y });
   }
-  if (to.id == null && d.from.id == null && !pts.length) { render(); return; }
-  if (!S.histPushed) pushHist();
-  S.histPushed = false;
+  if (to.id == null && d.from.id == null && !pts.length) { restoreCommitted(); render(); return; }
+  S.splitPending = false;
   const e = { id: S.doc.nextId++, type: "edge", style: "elbow", from: d.from, to, points: simplify(refPt(d.from), pts, refPt(to)), label: "", fontSize: 18, lw: LINE_LW, arrow: "end", dash: false, wire: false, ...lastHead() };
   S.doc.items.push(e);
   S.sel = [e.id]; S.tool = "select";   // 置いたら選択に戻る
@@ -1867,7 +1864,11 @@ function openEditor(it) {
   ta.value = text;
   S.editing = it.id;
   render();   // 図の方の文字を隠す
-  setTimeout(() => { ta.focus(); ta.select(); }, 0);
+  setTimeout(() => {
+    if (S.editing !== it.id) return;
+    ta.focus({ preventScroll: true });
+    ta.select();
+  }, 0);
 }
 function closeEditor(save) {
   const ta = $("edit");
@@ -1878,12 +1879,13 @@ function closeEditor(save) {
   if (save && it) {
     const v = ta.value.replace(/\s+$/, "");
     const cur = isShape(it) ? it.text : it.label;
-    if (v !== cur) { pushHist(); it.textStyles = remapStyles(cur || "", v, it.textStyles); if (isShape(it)) it.text = v; else it.label = v; commit(); return; }
+    if (v !== cur) { it.textStyles = remapStyles(cur || "", v, it.textStyles); if (isShape(it)) it.text = v; else it.label = v; commit(); return; }
   }
   render();
 }
 $("edit").addEventListener("keydown", ev => {
-  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); closeEditor(true); }
+  if (ev.isComposing) { ev.stopPropagation(); return; }
+  if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); closeEditor(true); }
   else if (ev.key === "Escape") { ev.preventDefault(); closeEditor(false); }
   ev.stopPropagation();
 });
@@ -1953,7 +1955,7 @@ function openFormatEditor(it) {
     const savedStyles = styles.some(Boolean) ? styles : [];
     const originalStyles = Array.isArray(it.textStyles) && it.textStyles.some(Boolean) ? it.textStyles : [];
     if (value !== oldText || JSON.stringify(savedStyles) !== JSON.stringify(originalStyles)) {
-      pushHist(); if (isShape(it)) it.text = value; else it.label = value;
+      if (isShape(it)) it.text = value; else it.label = value;
       it.textStyles = savedStyles; commit();
     }
     dlg.close();
@@ -1964,7 +1966,6 @@ function openFormatEditor(it) {
 // ------------------------------------------------------------------ キーボード・ボタン
 function delSel() {
   if (!S.sel.length) return;
-  pushHist();
   const ids = new Set(S.sel);
   const affectedJunctions = new Set(edges().filter(e => e.circuitWire &&
     (ids.has(e.id) || ids.has(e.from.id) || ids.has(e.to.id))).flatMap(e => [e.from.id, e.to.id]));
@@ -1997,9 +1998,13 @@ function copySel() {
   });
   S.clip = items.length ? JSON.stringify(items) : S.sel.some(id => get(id)?.circuitWire) ? null : S.clip;
 }
+function duplicateSelection() {
+  if (!S.sel.length) return;
+  copySel();
+  paste();
+}
 function paste() {
   if (!S.clip) return;
-  pushHist();
   const items = JSON.parse(S.clip), map = {}, off = S.doc.grid * 2;
   for (const it of items) map[it.id] = S.doc.nextId++;
   const fixEnd = end => end.id != null ? (map[end.id] ? { ...end, id: map[end.id] } : end) : { x: end.x + off, y: end.y + off };
@@ -2013,11 +2018,55 @@ function paste() {
   S.clip = JSON.stringify(items);
   commit();
 }
+function translateSelection(orig, sel, dx, dy) {
+  const original = new Map(orig.items.map(item => [item.id, item]));
+  const O = id => original.get(id);
+  for (const id of sel) {
+    const it = get(id), o = O(id);
+    if (!it || !o) continue;
+    if (isShape(it)) { it.x = o.x + dx; it.y = o.y + dy; }
+    else {
+      if (it.from.id == null) { it.from.x = o.from.x + dx; it.from.y = o.from.y + dy; }
+      if (it.to && it.to.id == null && it.style !== "loop") { it.to.x = o.to.x + dx; it.to.y = o.to.y + dy; }
+      if (it.points) it.points = o.points.map(q => ({ x: q.x + dx, y: q.y + dy }));
+    }
+  }
+  // 選んだ図形につながっている直角の線は、曲がり角も一緒に動かす
+  for (const e of edges()) {
+    if (sel.has(e.id) || e.style !== "elbow" || !(e.points || []).length) continue;
+    const o = O(e.id); if (!o?.points?.length) continue;
+    const fs = sel.has(e.from.id), ts = sel.has(e.to.id);
+    if (fs && ts) e.points = o.points.map(q => ({ x: q.x + dx, y: q.y + dy }));
+    else if (fs || ts) {
+      e.points = o.points.map(q => ({ ...q }));
+      const i = fs ? 0 : e.points.length - 1, endO = refPtIn(orig, fs ? o.from : o.to), q = o.points[i];
+      if (Math.abs(q.y - endO.y) < 1) e.points[i].y = q.y + dy;   // 横の線 → 高さを合わせる
+      if (Math.abs(q.x - endO.x) < 1) e.points[i].x = q.x + dx;   // 縦の線 → 横位置を合わせる
+    }
+  }
+  // 配線は曲がり角で分かれている(見えない ● でつながっている)。選んだ図形につながった区間が横なら、
+  // その先の曲がり角も一緒に上下に(縦なら左右に)動かして、区間の向きを保つ。
+  // (こうしないと、動かすたびに区間が斜めになって新しい曲がり角ができ、折れ曲がる所が毎回変わってしまう)
+  const corner = id => {   // 自動でできた、線が 2 本だけの曲がり角(選んでいないもの)
+    const s = id != null ? get(id) : null;
+    return s && s.type === "dot" && s.auto && !sel.has(id) && edges().filter(x => x.from.id === id || x.to.id === id).length === 2 ? s : null;
+  };
+  for (const e of edges()) {
+    if (!isWire(e) || sel.has(e.id) || (e.points || []).length) continue;
+    for (const [mine, other] of [["from", "to"], ["to", "from"]]) {
+      if (!sel.has(e[mine].id)) continue;
+      const dot = corner(e[other].id), oe = O(e.id), od = dot && O(dot.id);
+      if (!dot || !oe || !od) continue;
+      const pa = refPtIn(orig, oe[mine]), pb = refPtIn(orig, oe[other]);
+      if (Math.abs(pa.y - pb.y) < 0.5 && Math.abs(pa.x - pb.x) >= 0.5) dot.y = od.y + dy;        // 横の区間 → 角を上下に
+      else if (Math.abs(pa.x - pb.x) < 0.5 && Math.abs(pa.y - pb.y) >= 0.5) dot.x = od.x + dx;   // 縦の区間 → 角を左右に
+    }
+  }
+}
 function nudge(dx, dy) {
-  const sel = selItems().filter(isShape);
-  if (!sel.length) return;
-  pushHist();
-  for (const s of sel) { s.x += dx; s.y += dy; }
+  const moving = selItems().filter(i => isShape(i) || i.from.id == null && i.to.id == null);
+  if (!moving.length) return;
+  translateSelection(committedDoc(), new Set(moving.map(i => i.id)), dx, dy);
   commit();
 }
 document.addEventListener("keyup", ev => {
@@ -2025,10 +2074,22 @@ document.addEventListener("keyup", ev => {
   if (ev.key === "Alt" && S.circuitFree) { S.circuitFree = false; render(); }
   updateCursor(ev);
 });
-window.addEventListener("blur", () => { S.space = false; updateCursor(); });
+window.addEventListener("blur", () => {
+  S.space = false;
+  if (S.drag || S.splitPending) {
+    restoreCommitted();
+    S.drag = null; S.draft = null; S.wdraft = null; S.guides = [];
+    render();
+  }
+  updateCursor();
+});
 document.addEventListener("keydown", ev => {
-  if (S.editing != null || ["INPUT", "SELECT", "TEXTAREA"].includes(ev.target.tagName) || ev.target.isContentEditable) return;
+  if (ev.isComposing || S.editing != null || ["INPUT", "SELECT", "TEXTAREA"].includes(ev.target.tagName) || ev.target.isContentEditable) return;
   if (document.querySelector("dialog[open], .pop.open")) return;
+  if (S.simulation && ev.key !== "Escape") return;
+  if (S.drag && ev.key !== "Escape") return;
+  if (S.splitPending && ev.key !== "Escape" && ev.key !== "Enter" && (ev.ctrlKey || ev.metaKey || ev.key.startsWith("Arrow"))) return;
+  if (ev.key === " " && ev.target.closest("button, a, summary")) return;
   if (ev.key === " ") { ev.preventDefault(); S.space = true; updateCursor(ev); return; }
   if (ev.key === "Meta" || ev.key === "Control" || ev.key === "Alt") { if (ev.key === "Alt" && S.tool === "circuit-wire") { S.circuitFree = true; render(); } updateCursor(ev); return; }
   const mod = ev.metaKey || ev.ctrlKey, k = ev.key.toLowerCase();
@@ -2036,7 +2097,7 @@ document.addEventListener("keydown", ev => {
   else if (mod && k === "y") { ev.preventDefault(); redo(); }
   else if (mod && k === "c") { copySel(); }
   else if (mod && k === "v") { ev.preventDefault(); paste(); }
-  else if (mod && k === "d") { ev.preventDefault(); copySel(); paste(); }
+  else if (mod && k === "d" && S.sel.length) { ev.preventDefault(); duplicateSelection(); }
   else if (mod && (k === "]" || k === "}")) { ev.preventDefault(); restack(ev.shiftKey ? "front" : "up"); }
   else if (mod && (k === "[" || k === "{")) { ev.preventDefault(); restack(ev.shiftKey ? "back" : "down"); }
   else if (mod && k === "a") { ev.preventDefault(); S.sel = S.doc.items.map(i => i.id); render(); }
@@ -2044,7 +2105,12 @@ document.addEventListener("keydown", ev => {
   else if (k === "-") { ev.preventDefault(); zoomStep(-1); }
   else if (k === "0") { ev.preventDefault(); setZoom(1); }
   else if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); delSel(); }
-  else if (ev.key === "Escape") { if (S.histPushed) { S.histPushed = false; S.wdraft = null; S.draft = null; undo(); S.fut.pop(); } S.wdraft = null; S.draft = null; S.circuitError = ""; S.drag = null; S.sel = []; setTool("select"); }
+  else if (ev.key === "Escape") {
+    if (S.simulation) { stopSimulation(); return; }
+    if (S.drag || S.splitPending) restoreCommitted();
+    S.circuitError = ""; S.drag = null; S.guides = []; S.sel = [];
+    setTool("select");
+  }
   else if (ev.key === "Enter" && S.tool === "circuit-wire" && S.circuitDraft) {
     ev.preventDefault();
     const d = S.circuitDraft, target = S.circuitFree ? null : circuitEndAt(S.mouse);
@@ -2056,7 +2122,7 @@ document.addEventListener("keydown", ev => {
   else if (ev.key === "Enter" && S.sel.length === 1) { ev.preventDefault(); openEditor(get(S.sel[0])); }
   else if (ev.key.startsWith("Arrow")) {
     ev.preventDefault();
-    const st = ev.altKey && !S.doc.snap ? 1 : S.doc.grid;   // 吸着がオンのときはグリッドの幅でだけ動く
+    const st = ev.shiftKey ? S.doc.grid : 1;
     nudge(ev.key === "ArrowLeft" ? -st : ev.key === "ArrowRight" ? st : 0, ev.key === "ArrowUp" ? -st : ev.key === "ArrowDown" ? st : 0);
   } else if (!mod) {
     const t = TOOLS.find(t => t[2].toLowerCase() === k);
@@ -2065,8 +2131,16 @@ document.addEventListener("keydown", ev => {
 });
 
 function setTool(t) {
-  if (t !== "select") setToolCategory(["circuit", "circuit-junction", "circuit-wire"].includes(t) ? "circuit" : t === "gate" ? "gate" : ["wire", "straight", "curve", "elbow"].includes(t) ? "line" : "shape");
-  if (S.histPushed) { S.histPushed = false; S.wdraft = null; S.draft = null; undo(); S.fut.pop(); } S.tool = t; S.draft = null; S.wdraft = null; S.circuitDraft = null; render(); updateCursor(); }
+  if (t !== "select") {
+    const category = categories.find(group => group.id === toolCategory && group.tools.includes(t))
+      || categories.find(group => group.tools.includes(t) || group.id === t);
+    if (category) setToolCategory(category.id);
+  }
+  if (S.splitPending) restoreCommitted();
+  S.tool = t;
+  S.draft = null; S.wdraft = null; S.circuitDraft = null;
+  render(); updateCursor();
+}
 const ICON = {
   point: '<circle cx="13" cy="11" r="4" fill="currentColor"/>',
   select: '<path d="M6 3l12 9-5.5 1L15 19l-2.5 1.2-2.6-6L6 17z" fill="currentColor"/>',
@@ -2095,82 +2169,114 @@ function gateIcon(kind) {   // 実際の形(gatePrims)を小さく描いたア�
 const TOOL_LABEL = { point: "黒点", circuit: "回路部品", "circuit-junction": "接続点", "circuit-wire": "回路配線", select: "選択", ellipse: "楕円", rect: "四角", trap: "台形", poly: "多角形", note: "注釈", text: "文字", straight: "直線", curve: "曲線", elbow: "直角線", dot: "接続点", wire: "配線" };
 let toolCategory = "shape";
 function filterPalette() {
-  const query = $("tool_search").value.normalize("NFKC").toLowerCase().trim();
+  const query = $("tool_search").value.trim();
   let count = 0;
-  $("palette").querySelectorAll(".tool").forEach(b => {
-    const owner = b.closest("[data-group]"), category = owner?.dataset.group;
-    const match = !query || (b.dataset.search || b.textContent).normalize("NFKC").toLowerCase().includes(query);
-    b.hidden = category !== toolCategory || !match;
-    if (category === toolCategory && match) count++;
-  });
-  $("palette").querySelectorAll(".palette-section").forEach(group => {
-    group.hidden = ![...group.querySelectorAll(".tool")].some(b => !b.hidden);
-    if (query) group.open = true;
-  });
+  for (const group of $("palette").querySelectorAll("[data-group]")) {
+    if (!query && group.dataset.group !== toolCategory) { group.hidden = true; continue; }
+    let groupCount = 0;
+    for (const button of group.querySelectorAll(".tool")) {
+      button.hidden = !matchesTool(query, button.dataset.search);
+      if (!button.hidden) groupCount++;
+    }
+    for (const section of group.querySelectorAll("details")) {
+      section.hidden = !section.querySelector(".tool:not([hidden])");
+      if (query && !section.hidden) section.open = true;
+    }
+    group.querySelector(".palette-group-title").hidden = !query;
+    group.hidden = !groupCount;
+    count += groupCount;
+  }
   $("tool_no_results").hidden = count > 0;
   $("tool_search_clear").hidden = !query;
 }
 function setToolCategory(category) {
   if (toolCategory !== category) $("tool_search").value = "";
   toolCategory = category;
-  document.querySelectorAll("#palette [data-group]").forEach(el => { el.hidden = el.dataset.group !== category; });
   document.querySelectorAll("#tool_quick [data-quick-group]").forEach(el => { el.hidden = el.dataset.quickGroup !== category; });
   document.querySelectorAll("[data-category]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.category === category)));
   filterPalette();
   try { localStorage.setItem("diagram_tool_category", category); } catch {}
 }
+function partIcon(kind) {
+  const spec = CIRCUIT_TYPES[kind];
+  const prims = circuitPrimitives({ type: kind, x: spec.width / 2, y: spec.height / 2, rotation: 0, pinLabels: false });
+  const body = prims.filter(p => p.k !== "text").map(p => p.k === "ellipse"
+    ? `<ellipse cx="${p.cx}" cy="${p.cy}" rx="${p.rx}" ry="${p.ry}" fill="none" stroke="currentColor" stroke-width="5"/>`
+    : `<path d="${dStr(p.cmds)}" fill="none" stroke="currentColor" stroke-width="5"/>`).join("");
+  return svgIcon(body, `0 0 ${spec.width} ${spec.height}`);
+}
 function buildToolbar() {
-  const pal = $("palette");
-  const btn = (tool, label, icon, extra) => {
-    const b = document.createElement("button");
-    b.className = "tool"; b.dataset.tool = tool; if (extra) b.dataset.gate = extra;
-    const t = TOOLS.find(t => t[0] === tool);
-    b.title = extra ? `${GATE_NAMES[extra]}(クリックして画面に置く)` : `${label}${t[2] ? `(${t[2]} キー)` : ""}\n${t[3]}`;
-    b.innerHTML = icon + `<span>${label}</span>`;
-    b.onclick = () => { if (extra) S.gateKind = extra; setTool(tool); };
-    return b;
+  const toolbar = $("tool_categories"), quick = $("tool_quick"), palette = $("palette");
+  const btn = (tool, label, icon, kind = "") => {
+    const button = document.createElement("button");
+    button.className = "tool";
+    button.dataset.tool = tool;
+    if (kind) button.dataset[tool] = kind;
+    const t = TOOLS.find(entry => entry[0] === tool);
+    button.title = kind ? `${label}（クリックして画面に置く）` : `${label}${t[2] ? `（${t[2]} キー）` : ""}\n${t[3]}`;
+    button.innerHTML = icon + `<span>${esc(label)}</span>`;
+    button.dataset.search = [label, kind, aliases[kind || tool]].filter(Boolean).join(" ");
+    button.onclick = () => {
+      if (tool === "gate") S.gateKind = kind;
+      if (tool === "circuit") S.circuitKind = kind;
+      if (tool === "circuit-wire") { S.circuitError = ""; circuitCompleted = null; lastDown = null; }
+      $("tool_search").value = "";
+      setTool(tool);
+      filterPalette();
+    };
+    return button;
   };
-  $("tool_quick").appendChild(btn("select", "選択", svgIcon(ICON.select)));
-  const gateWire = btn("wire", "配線", svgIcon(ICON.wire)); gateWire.dataset.quickGroup = "gate"; $("tool_quick").appendChild(gateWire);
-  for (const t of ["ellipse", "rect", "trap", "poly", "note", "text", "point"]) { const b = btn(t, TOOL_LABEL[t], svgIcon(ICON[t])); b.dataset.group = "shape"; pal.appendChild(b); }
-  // 接続点(●)は、配線の途中から分岐すると自動でできるので、道具の欄には出さない
-  for (const t of ["wire", "straight", "curve", "elbow"]) { const b = btn(t, TOOL_LABEL[t], svgIcon(ICON[t])); b.dataset.group = "line"; pal.appendChild(b); }
-  const g = document.createElement("div"); g.className = "gates"; g.dataset.group = "gate"; pal.appendChild(g);
-  for (const k of Object.keys(GATE_NAMES)) g.appendChild(btn("gate", k === "buf" ? "BUF" : GATE_NAMES[k], gateIcon(k), k));
-  const cg = document.createElement("div"); cg.className = "circuit-library"; cg.dataset.group = "circuit"; pal.appendChild(cg);
-  const circuitGroups = [
-    ["基本部品", ["resistor", "resistor_zigzag", "variable_resistor", "capacitor", "inductor", "switch"]],
-    ["半導体・増幅", ["opamp", "optocoupler", "diode", "nmos", "pmos"]],
-    ["電源・信号", ["battery", "voltage_dc", "voltage_ac", "voltage_triangle", "current_source"]],
-    ["接地・接続", ["ground"]],
-  ];
-  const sectionFor = new Map();
-  for (const [title, kinds] of circuitGroups) {
-    const section = document.createElement("details"); section.className = "palette-section"; section.open = true;
-    const summary = document.createElement("summary"); summary.textContent = title; section.appendChild(summary);
-    const grid = document.createElement("div"); grid.className = "palette-grid"; section.appendChild(grid); cg.appendChild(section);
-    for (const kind of kinds) sectionFor.set(kind, grid);
+  const basic = tool => btn(tool, TOOL_LABEL[tool], svgIcon(ICON[tool] || ICON[tool === "circuit-wire" ? "wire" : "dot"]));
+  quick.appendChild(basic("select"));
+  for (const category of categories) {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.textContent = category.label;
+    tab.dataset.category = category.id;
+    tab.onclick = () => { setTool("select"); setToolCategory(category.id); };
+    toolbar.appendChild(tab);
+    const group = document.createElement("section");
+    group.className = "palette-group";
+    group.dataset.group = category.id;
+    const title = document.createElement("h3");
+    title.className = "palette-group-title";
+    title.textContent = category.label;
+    group.appendChild(title);
+    palette.appendChild(group);
+    if (category.quick) {
+      const shortcut = basic(category.quick);
+      shortcut.dataset.quickGroup = category.id;
+      quick.appendChild(shortcut);
+    }
+    const grid = () => Object.assign(document.createElement("div"), { className: "palette-grid" });
+    if (category.id === "circuit") {
+      for (const [sectionTitle, kinds] of circuitSections) {
+        const detail = document.createElement("details");
+        detail.className = "palette-section";
+        detail.open = true;
+        const summary = document.createElement("summary");
+        summary.textContent = sectionTitle;
+        const parts = grid();
+        for (const kind of kinds) parts.appendChild(kind === "circuit-junction"
+          ? basic(kind) : btn("circuit", CIRCUIT_NAMES[kind], partIcon(kind), kind));
+        detail.append(summary, parts);
+        group.appendChild(detail);
+      }
+    } else {
+      const parts = grid();
+      for (const tool of category.tools) if (tool !== category.quick) parts.appendChild(basic(tool));
+      if (category.id === "gate") for (const [kind, label] of Object.entries(GATE_NAMES)) {
+        parts.appendChild(btn("gate", kind === "buf" ? "BUF" : label, gateIcon(kind), kind));
+      }
+      group.appendChild(parts);
+    }
+    for (const button of group.querySelectorAll(".tool")) button.dataset.search += ` ${category.label}`;
   }
-  for (const kind of circuitGroups.flatMap(([, kinds]) => kinds)) {
-    const label = CIRCUIT_NAMES[kind];
-    if (kind === "voltage") continue; // 既存図では残すが、新しい部品としては選ばせない
-    const spec = CIRCUIT_TYPES[kind];
-    const prims = circuitPrimitives({ type: kind, x: spec.width / 2, y: spec.height / 2, rotation: 0, pinLabels: false });
-    const body = prims.filter(p => p.k !== "text").map(p => p.k === "ellipse" ? `<ellipse cx="${p.cx}" cy="${p.cy}" rx="${p.rx}" ry="${p.ry}" fill="none" stroke="currentColor" stroke-width="5"/>` : `<path d="${dStr(p.cmds)}" fill="none" stroke="currentColor" stroke-width="5"/>`).join("");
-    const b = btn("circuit", label, svgIcon(body, `0 0 ${spec.width} ${spec.height}`)); b.dataset.circuit = kind;
-    b.dataset.search = `${label} ${{opamp:"オペアンプ コンパレータ op amp comparator",optocoupler:"フォトカプラ photocoupler optocoupler PC817",resistor_zigzag:"抵抗 resistor",battery:"電池 バッテリー battery",voltage_triangle:"三角波 信号源 triangle",nmos:"nmos Nチャネル",pmos:"pmos Pチャネル"}[kind] || kind}`;
-    b.onclick = () => { S.circuitKind = kind; setTool("circuit"); }; sectionFor.get(kind).appendChild(b);
-  }
-  sectionFor.get("ground").appendChild(btn("circuit-junction", "接続点", svgIcon(ICON.dot)));
-  const cw = btn("circuit-wire", "回路配線", svgIcon(ICON.wire));
-  cw.title = "端子・接続点・配線途中・空白から始め、折点をクリック。端子・配線途中をクリック、または空白をダブルクリックか Enter で終えます。Alt で吸着を解除します。";
-  cw.onclick = () => { S.circuitError = ""; circuitCompleted = null; lastDown = null; setTool("circuit-wire"); }; cw.dataset.quickGroup = "circuit"; $("tool_quick").appendChild(cw);
-  document.querySelectorAll("[data-category]").forEach(b => b.onclick = () => { setTool("select"); setToolCategory(b.dataset.category); });
   $("tool_search").oninput = filterPalette;
   $("tool_search_clear").onclick = () => { $("tool_search").value = ""; filterPalette(); $("tool_search").focus(); };
   $("tool_search").onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); $("tool_search_clear").click(); } };
   let initialCategory = "shape";
-  try { const saved = localStorage.getItem("diagram_tool_category"); if (["shape","line","gate","circuit"].includes(saved)) initialCategory = saved; } catch {}
+  try { const saved = localStorage.getItem("diagram_tool_category"); if (categories.some(category => category.id === saved)) initialCategory = saved; } catch {}
   setToolCategory(initialCategory);
 
   $("g_show").onchange = e => { S.doc.showGrid = e.target.checked; commit(); };
@@ -2178,7 +2284,7 @@ function buildToolbar() {
   $("g_edge_snap").onchange = e => { S.doc.snapEdge = e.target.checked; commit(); };
   $("g_size").onchange = e => { S.doc.grid = +e.target.value; commit(); };
   $("b_undo").onclick = undo; $("b_redo").onclick = redo;
-  $("b_dup").onclick = () => { copySel(); paste(); };
+  $("b_dup").onclick = duplicateSelection;
   $("b_del").onclick = delSel;
 }
 
@@ -2349,14 +2455,12 @@ function restack(mode) {
   };
   const before = paintOrder(S.doc), order = reorderedItems(S.doc, selected.map(i => i.id), mode, bounds);
   if (order.every((it, i) => it === before[i])) return;
-  pushHist();
   S.doc.items = order; S.doc.itemStack = 1;
   commit();
 }
 function alignShapes(mode) {
   const sh = selItems().filter(isShape);
   if (sh.length < 2) return;
-  pushHist();
   const L = Math.min(...sh.map(s => s.x)), R = Math.max(...sh.map(s => s.x + s.w));
   const T = Math.min(...sh.map(s => s.y)), B = Math.max(...sh.map(s => s.y + s.h));
   if (mode === "left") sh.forEach(s => s.x = L);
@@ -2376,11 +2480,14 @@ function alignShapes(mode) {
 function bindSide() {
   const items = selItems();
   const u = S.doc.underlay;
-  if ($("u_vis")) $("u_vis").onclick = () => { pushHist(); u.visible = u.visible === false; S.underEdit = false; lastPropsKey = ""; commit(); };
+  if ($("u_vis")) $("u_vis").onclick = () => { u.visible = u.visible === false; S.underEdit = false; lastPropsKey = ""; commit(); };
   if ($("u_edit")) $("u_edit").onclick = () => { S.underEdit = !S.underEdit; S.sel = []; lastPropsKey = ""; render(); updateCursor(); };
-  if ($("u_op")) $("u_op").oninput = e => { u.opacity = +e.target.value; render(); push(); };
-  if ($("u_del")) $("u_del").onclick = () => { pushHist(); delete S.doc.underlay; S.underEdit = false; lastPropsKey = ""; commit(); };
-  const set = fn => { pushHist(); items.forEach(fn); commit(); };
+  if ($("u_op")) {
+    $("u_op").oninput = e => { u.opacity = +e.target.value; render({ keepProperties: true }); };
+    $("u_op").onchange = () => commit();
+  }
+  if ($("u_del")) $("u_del").onclick = () => { delete S.doc.underlay; S.underEdit = false; lastPropsKey = ""; commit(); };
+  const set = fn => { items.forEach(fn); commit(); };
   if ($("point_size")) $("point_size").onchange = e => {
     const v = Number(e.target.value);
     if (!Number.isFinite(v) || v < 1 || v > 100) { e.target.value = items.length === 1 ? items[0].w : ""; return; }
@@ -2450,8 +2557,7 @@ function bindSide() {
   on("p_text", "click", () => openEditor(items[0]));
   on("p_format", "pointerdown", e => { if (S.editing != null) e.preventDefault(); });
   on("p_format", "click", () => { if (S.editing != null) closeEditor(true); openFormatEditor(items[0]); });
-  on("p_inset", "input", e => { items.forEach(i => { if (i.type === "trap") i.inset = +e.target.value; }); render(); });
-  on("p_inset", "pointerdown", () => pushHist());
+  on("p_inset", "input", e => { items.forEach(i => { if (i.type === "trap") i.inset = +e.target.value; }); render({ keepProperties: true }); });
   on("p_inset", "change", () => commit());
   const sides = n => { n = Math.max(3, Math.min(12, n)); set(i => { if (i.type === "poly") i.sides = n; }); };
   on("sides_minus", "click", () => sides((+$("p_sides").value || 6) - 1)); on("sides_plus", "click", () => sides((+$("p_sides").value || 6) + 1));
@@ -2462,7 +2568,7 @@ function bindSide() {
     if (i.kind === "dff" && was !== "dff") { i.w = 80; i.h = 120; i.dffv = 2; }
     if (i.kind !== "dff" && was === "dff") { i.w = 120; i.h = 80; }
   }));
-  const nin = n => { const g = items[0]; n = Math.max(2, Math.min(8, n)); if (!g || n === gateIns(g)) return; pushHist(); setGateInputs(g, n); commit(); };
+  const nin = n => { const g = items[0]; n = Math.max(2, Math.min(8, n)); if (!g || n === gateIns(g)) return; setGateInputs(g, n); commit(); };
   on("nin_minus", "click", () => nin(gateIns(items[0]) - 1)); on("nin_plus", "click", () => nin(gateIns(items[0]) + 1));
   on("p_nin", "change", e => nin(+e.target.value || 2));
   on("p_curvereset", "click", () => set(i => { delete i.mx; delete i.my; delete i.c1; delete i.c2; i.bend = 40; }));
@@ -2490,7 +2596,7 @@ function bindSide() {
 }
 const one = items => items[0] || {};
 let lastPropsKey = "";
-function updateUI() {
+function updateUI(keepProperties = false) {
   document.querySelectorAll(".tool-panel .tool").forEach(b => {
     const active = b.dataset.tool === S.tool && (S.tool !== "gate" || b.dataset.gate === S.gateKind) && (S.tool !== "circuit" || b.dataset.circuit === S.circuitKind);
     b.classList.toggle("on", active); b.setAttribute("aria-pressed", String(active));
@@ -2500,7 +2606,11 @@ function updateUI() {
   $("b_dup").disabled = $("b_del").disabled = !S.sel.length;
   $("zpct").textContent = Number((S.zoom * 100).toPrecision(3)) + "%";
   const key = JSON.stringify(selItems()) + "|" + (S.doc.underlay ? [S.doc.underlay.visible, !!S.underEdit].join() : "");
-  if (key !== lastPropsKey && !S.drag) { lastPropsKey = key; $("side").innerHTML = sideHTML(selItems()); bindSide(); }
+  if (key !== lastPropsKey && !S.drag && !keepProperties) { lastPropsKey = key; $("side").innerHTML = sideHTML(selItems()); bindSide(); }
+  if (S.simulation) {
+    $("hint").textContent = "シミュレーション中。終了すると作図に戻ります。";
+    return;
+  }
   if (S.circuitError) { $("hint").textContent = S.circuitError; return; }
   if (S.mathErr.length) {   // 数式の書き間違いを下の帯に出す
     const er = S.mathErr[0], esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -2542,6 +2652,181 @@ function updateCursor(ev) {
   if (h) return setCursor(RESIZE[h.k] || (h.k === "label" ? "move" : "grab"));
   setCursor(hitTest(p) ? "move" : "default");
 }
+
+// ------------------------------------------------------------------ 自動整列とシミュレーション
+const flowTypes = new Set(["ellipse", "rect", "poly", "trap"]);
+async function autoLayout() {
+  if (S.simulation || S.drag || S.splitPending) return;
+  closeEditor(true);
+  const snapshot = S.committed;
+  const items = S.doc.items;
+  const selected = S.sel.filter(id => flowTypes.has(get(id)?.type));
+  const nodes = items.filter(i => flowTypes.has(i.type) && (!selected.length || selected.includes(i.id)));
+  const ids = new Set(nodes.map(i => i.id));
+  const links = edges().filter(e => !isWire(e) && !e.circuitWire && ids.has(e.from.id) && ids.has(e.to.id)).map(e => ({
+    id: e.id, source: e.arrow === "start" ? e.to.id : e.from.id,
+    target: e.arrow === "start" ? e.from.id : e.to.id, labelWidth: (e.label || "").length * (e.fontSize || 18),
+  }));
+  if (nodes.length < 2) { toast("整列する状態やブロックを2つ以上選んでください"); return; }
+  const button = $("b_layout");
+  const layoutDoc = S.doc;
+  button.disabled = true;
+  try {
+    const dagre = await loadDagre();
+    if (layoutDoc !== S.doc || snapshot !== S.committed || S.drag || S.editing != null || S.splitPending || S.simulation) return;
+    const { positions, routes, back } = arrange(nodes, links, dagre);
+    const changes = new Map();
+    const left = Math.min(...nodes.map(n => n.x)), top = Math.min(...nodes.map(n => n.y));
+    const oldDoc = committedDoc();
+    for (const n of nodes) {
+      const p = positions.get(n.id), x = left + p.x - n.w / 2, y = top + p.y - n.h / 2;
+      changes.set(n.id, { x: x - n.x, y: y - n.y });
+      n.x = x; n.y = y;
+    }
+    for (const edge of edges()) {
+      if (isWire(edge) || edge.circuitWire || edge.from.id === edge.to.id) continue;
+      const d1 = changes.get(edge.from.id), d2 = changes.get(edge.to.id);
+      if (!d1 && !d2) continue;
+      if (d1 && edge.to.id == null) { edge.to.x += d1.x; edge.to.y += d1.y; }
+      if (d2 && edge.from.id == null) { edge.from.x += d2.x; edge.from.y += d2.y; }
+      if (edge.style === "elbow") {
+        const a = refPt(edge.from), b = refPt(edge.to);
+        const routed = routes.get(edge.id);
+        const old = oldDoc.items.find(item => item.id === edge.id);
+        const sameShift = d1 && d2 && d1.x === d2.x && d1.y === d2.y;
+        if (sameShift && old.points) edge.points = old.points.map(p => ({ x: p.x + d1.x, y: p.y + d1.y }));
+        else if (back.has(edge.id)) {
+          // 戻り線は、並べた図形の外側(ふつうは下、両端が上辺なら上)を回す。
+          const above = edge.from.ay === 0 && edge.to.ay === 0;
+          const y = above ? Math.min(...nodes.map(n => n.y)) - 50 : Math.max(...nodes.map(n => n.y + n.h)) + 50;
+          edge.points = simplify(a, [{ x: a.x, y }, { x: b.x, y }], b);
+        } else {
+          const points = routed ? routed.slice(1, -1).map(p => ({ x: p.x + left, y: p.y + top })) : [];
+          if (edge.arrow === "start") points.reverse();
+          const corners = [];
+          let last = a;
+          for (const point of [...points, b]) {
+            corners.push({ x: point.x, y: last.y }, point);
+            last = point;
+          }
+          edge.points = simplify(a, corners.slice(0, -1), b);
+        }
+      }
+    }
+    commit();
+    zoomFit(1);
+  } catch (error) {
+    console.error(error);
+    if (S.doc === layoutDoc && S.committed === snapshot) { restoreCommitted(); render(); }
+    toast("自動整列できませんでした");
+  } finally { button.disabled = false; }
+}
+$("b_layout").onclick = autoLayout;
+
+const simPanel = $("simulation_controls");
+// 0 / 1 は色だけでなく、太さと点線でも見分けられるようにする(1:太い緑、0:細い青、不定:茶の点線)。
+const signalStyle = id => {
+  const sim = S.simulation;
+  if (sim?.mode !== "logic" || !sim.network.nets.has(id)) return null;
+  const value = sim.values.get(sim.network.nets.get(id));
+  if (value === 1) return { color: "#087b61", width: px(4.5) };
+  if (value === 0) return { color: "#305bb4", width: px(2) };
+  return { color: "#916b26", width: px(2.5), dash: `${px(6)} ${px(4)}` };
+};
+// シミュレーションの欄を出し入れしても、図が画面の上で動かないように表示位置をずらす。
+function keepCanvasPlace(change) {
+  const before = wrap.getBoundingClientRect().top;
+  change();
+  const moved = wrap.getBoundingClientRect().top - before;
+  if (moved) S.view = { ...S.view, y: S.view.y + moved / S.zoom };
+}
+function syncSimulation() {
+  if (S.simulation) stopSimulation(false);
+}
+function stopSimulation(redraw = true) {
+  S.simulation = null;
+  keepCanvasPlace(() => { simPanel.hidden = true; });
+  $("b_simulate").setAttribute("aria-pressed", "false");
+  $("b_simulate").textContent = "シミュレーション";
+  if (redraw) render();
+}
+function showStateControls() {
+  const sim = S.simulation;
+  const current = get(sim.current);
+  const targets = edges().flatMap(e => {
+    if (e.circuitWire || isWire(e) || e.arrow === "none") return [];
+    const options = [];
+    if (e.from.id === current.id && e.arrow !== "start" && get(e.to.id)?.type === "ellipse") options.push({ id: e.to.id, label: e.label });
+    if (e.to.id === current.id && e.arrow !== "end" && get(e.from.id)?.type === "ellipse") options.push({ id: e.from.id, label: e.label });
+    return options;
+  });
+  simPanel.innerHTML = `<label>開始状態 <select id="sim_start">${sim.states.map(node =>
+    `<option value="${node.id}" ${node.id === sim.start ? "selected" : ""}>${esc(node.text || `状態 ${node.id}`)}</option>`).join("")}</select></label>
+    <strong>現在：${esc(current.text || `状態 ${current.id}`)}</strong><button class="btn" id="sim_reset">最初に戻る</button>
+    ${targets.map(({ id, label }) => `<button class="btn" data-next="${id}">${esc(label ? `${label} → ${get(id).text || `状態 ${id}`}` : get(id).text || `状態 ${id}`)}</button>`).join("") || "<span>次の遷移はありません</span>"}`;
+  $("sim_start").onchange = () => { sim.start = Number($("sim_start").value); choose(sim.start, "#sim_start"); };
+  $("sim_reset").onclick = () => choose(sim.start, "#sim_reset");
+  simPanel.querySelectorAll("[data-next]").forEach(button => { button.onclick = () => choose(Number(button.dataset.next), "[data-next], #sim_reset"); });
+  function choose(id, focus) {
+    sim.current = id;
+    keepCanvasPlace(showStateControls);
+    simPanel.querySelector(focus)?.focus({ preventScroll: true });
+    render();
+  }
+}
+
+function showLogicControls() {
+  const sim = S.simulation;
+  simPanel.innerHTML = '<strong>論理回路</strong><span>太い緑＝1・細い青＝0・茶の点線＝不定</span>';
+  for (const [id, label] of sim.network.inputs) {
+    const button = document.createElement("button");
+    button.className = "btn";
+    function update() {
+      button.textContent = `${label} = ${sim.inputs.get(id)}`;
+      button.setAttribute("aria-pressed", String(sim.inputs.get(id) === 1));
+    }
+    update();
+    button.onclick = () => {
+      sim.inputs.set(id, 1 - sim.inputs.get(id));
+      Object.assign(sim, stepLogic(sim.network, sim.inputs, sim.memory));
+      update();
+      render();
+    };
+    simPanel.appendChild(button);
+  }
+  if (!sim.network.inputs.size) simPanel.append("切り替えられる開放端がありません");
+}
+$("b_simulate").onclick = async () => {
+  if (S.simulation) { stopSimulation(); return; }
+  if (S.drag) return;
+  closeEditor(true);
+  const states = shapes().filter(item => item.type === "ellipse");
+  const gates = shapes().filter(item => item.type === "gate");
+  if (!states.length && !gates.length) { toast("状態を表す楕円か、論理ゲートを置いてください"); return; }
+  let mode = gates.length ? "logic" : "state";
+  if (states.length && gates.length) {
+    mode = await dialog("シミュレーション", "<p>試す図の種類を選びます。</p>", [
+      { label: "やめる", value: null }, { label: "状態遷移", value: "state" }, { label: "論理回路", value: "logic" },
+    ]);
+    if (!mode) return;
+  }
+  const start = states.find(item => S.sel.includes(item.id))?.id ?? states[0]?.id;
+  setTool("select");
+  S.sel = [];
+  if (mode === "state") {
+    S.simulation = { mode, states, start, current: start };
+    showStateControls();
+  } else {
+    const network = logicNetwork(gates, edges().filter(e => isWire(e) && edgeOk(e)), gatePins, refPt);
+    const inputs = new Map([...network.inputs.keys()].map(id => [id, 0]));
+    S.simulation = { mode, network, inputs, ...stepLogic(network, inputs, new Map()) };
+    showLogicControls();
+  }
+  keepCanvasPlace(() => { simPanel.hidden = false; });
+  $("b_simulate").setAttribute("aria-pressed", "true");
+  $("b_simulate").textContent = "シミュレーション終了";
+  render();
+};
 
 // ------------------------------------------------------------------ 拡大・縮小
 const wrap = $("wrap");
@@ -2607,9 +2892,8 @@ let resizeT = null;
 window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(render, 100); });
 wrap.addEventListener("wheel", ev => {
   ev.preventDefault();
+  if (S.editing != null || S.drag) return;
   if (!(ev.ctrlKey || ev.metaKey)) {
-    if (S.drag) return;
-    closeEditor(true);
     const factor = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? wrap.clientHeight : 1;
     S.view = panView(S.view, S.zoom, (ev.shiftKey && !ev.deltaX ? ev.deltaY : ev.deltaX)*factor, (ev.shiftKey && !ev.deltaX ? 0 : ev.deltaY)*factor);
     S.mouse = ptOf(ev); render(); return;
@@ -2619,7 +2903,7 @@ wrap.addEventListener("wheel", ev => {
 }, { passive: false });
 let gestZoom = 1;   // Safari のピンチ
 wrap.addEventListener("gesturestart", ev => { ev.preventDefault(); gestZoom = S.zoom; });
-wrap.addEventListener("gesturechange", ev => { ev.preventDefault(); setZoom(gestZoom * ev.scale, ev.clientX, ev.clientY); });
+wrap.addEventListener("gesturechange", ev => { ev.preventDefault(); if (S.editing == null && !S.drag) setZoom(gestZoom * ev.scale, ev.clientX, ev.clientY); });
 
 // ------------------------------------------------------------------ 書き出しに含める画像
 $("b_image").onclick = () => $("f_image").click();
@@ -2634,8 +2918,7 @@ $("f_image").onchange = async e => {
     const k=Math.min(1,600/im.w,500/im.h,wrap.clientWidth*0.7/S.zoom/im.w,wrap.clientHeight*0.7/S.zoom/im.h);
     const w=im.w*k,h=im.h*k;
     const x=S.view.x+wrap.clientWidth/2/S.zoom-w/2, y=S.view.y+wrap.clientHeight/2/S.zoom-h/2;
-    pushHist();
-    const item={id:S.doc.nextId++,type:"image",name:file.name,src:im.src,x,y,w,h};
+      const item={id:S.doc.nextId++,type:"image",name:file.name,src:im.src,x,y,w,h};
     S.doc.items.push(item); S.sel=[item.id]; S.underEdit=false; commit();
     toast("画像を配置しました。ドラッグで移動、角で大きさを変更できます");
   } catch (err) { toast(err.message || "画像を読み込めませんでした"); }
@@ -2670,20 +2953,14 @@ $("b_under").onclick = () => $("f_under").click();
 $("f_under").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
   const im = await loadImage(f);
-  pushHist(); placeUnderlay(im); S.sel = []; commit(); zoomFit();
+  placeUnderlay(im); S.sel = []; commit(); zoomFit();
 };
 // ------------------------------------------------------------------ 呼び出し側とのやりとり
 let onChange = () => {};
-let pushTimer = null;
-function push(now) {          // 変わったことを知らせる(続けて変わるときは、まとめて 1 回)
-  clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => { pushTimer = null; onChange(S.doc); }, now ? 0 : 350);
-}
-// 知らせるのを待っている変更があれば、すぐに知らせる(画面を閉じる前など)
 export function flushChanges() {
   if (S.editing != null) closeEditor(true);
-  if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; onChange(S.doc); }
 }
+export const committedDoc = () => JSON.parse(S.committed);
 const clone = o => JSON.parse(JSON.stringify(o));
 // 開いた図を、今の形にそろえる(前の形の配線・ゲートを直し、つながりを整える)
 function tidyLoaded() {
@@ -2696,24 +2973,38 @@ function centerNewView() {
   S.view = {x:S.doc.W/2-wrap.clientWidth/2/S.zoom, y:S.doc.H/2-wrap.clientHeight/2/S.zoom};
   render();
 }
+export function currentView() {
+  const { w, h } = viewSize();
+  return { x: S.view.x + w / 2, y: S.view.y + h / 2, zoom: S.zoom };
+}
+export function restoreView(view) {
+  if (!view || ![view.x, view.y, view.zoom].every(Number.isFinite)
+      || view.zoom < 1e-6 || view.zoom > 4) return;
+  S.zoom = view.zoom;
+  S.view = {
+    x: view.x - wrap.clientWidth / (2 * S.zoom),
+    y: view.y - wrap.clientHeight / (2 * S.zoom),
+  };
+  render();
+}
 export function initEditor(opts = {}) {
   onChange = opts.onChange || onChange;
   S.mathErr = [];
   buildToolbar();
   render();
-  S.circuitLastGood = JSON.stringify(S.doc);
+  S.committed = JSON.stringify(S.doc);
   centerNewView();
   onTextReady(() => { lastPropsKey = ""; render(); });   // フォント・数式の準備ができたら描き直す
   loadFont();
 }
 // 別の図を開く(戻す・やり直すの履歴は消える)
 export function loadDoc(doc) {
-  clearTimeout(pushTimer);
   if (S.editing != null) closeEditor(false);
+  stopSimulation(false);
   S.doc = doc ? clone(doc) : newDoc();
   tidyLoaded();
-  Object.assign(S, { sel: [], hist: [], fut: [], draft: null, wdraft: null, circuitDraft: null, circuitError: "", drag: null, underEdit: false });
-  S.circuitLastGood = JSON.stringify(S.doc);
+  Object.assign(S, { sel: [], hist: [], fut: [], draft: null, wdraft: null, circuitDraft: null, circuitError: "", drag: null, underEdit: false, splitPending: false, simulation: null });
+  S.committed = JSON.stringify(S.doc);
   lastPropsKey = "";
   render();
   if (doc) zoomFit(1);
@@ -2722,10 +3013,9 @@ export function loadDoc(doc) {
 // 一時保存から戻すときや、別の図を取り込むとき:今の図と入れ替える(⌘Z で入れ替える前に戻れる)
 export function replaceDoc(doc) {
   closeEditor(true);
-  pushHist();
   S.doc = clone(doc);
   tidyLoaded();
-  S.sel = []; S.draft = null; S.wdraft = null; lastPropsKey = "";
+  S.sel = []; S.draft = null; S.wdraft = null; S.circuitDraft = null; S.splitPending = false; lastPropsKey = "";
   commit();
 }
 export const getDoc = () => S.doc;

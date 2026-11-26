@@ -9,7 +9,7 @@ export function computeScatterSeries(src, st) {
   for (const f of src) {
     const nums = numericColumns(f.table);
     if (!nums.length) {
-      warns.push(`「${f.name}」に数値の列が見つかりません。表の上にタイトル行がある場合は、「データ」のファイル設定から「上から飛ばす行数」を増やしてみてください。`);
+      warns.push(`「${f.name}」に数値の列が見つかりません。左の「表・範囲を選ぶ」で、列名と数値がある範囲を指定してください。`);
       continue;
     }
     let sel = st.sel[f.name];

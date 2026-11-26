@@ -57,7 +57,7 @@
     <button class="ib" id="b_undo" title="元に戻す(⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>戻す</button>
     <button class="ib" id="b_redo" title="やり直す(⇧⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>やり直す</button>
     <div class="sep"></div>
-    <button class="ib" id="b_dup" title="複製(⌘D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>複製</button>
+    <button class="ib" id="b_dup" title="複製(Ctrl／⌘ + D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>複製</button>
     <button class="ib" id="b_del" title="削除(Delete)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>削除</button>
     <div class="sep"></div>
     <button class="ib" id="b_image" title="PNG・JPEGを画像として配置。書き出す図にも含まれます">画像を配置</button>
@@ -81,17 +81,18 @@
   <div id="main">
     <aside class="tool-panel" aria-label="作図の道具">
       <div class="panel-heading"><b>道具</b></div>
-      <nav id="tool_categories" class="palette-categories" aria-label="部品の種類">
-        <button type="button" data-category="shape" aria-pressed="true">図形</button><button type="button" data-category="line" aria-pressed="false">線</button><button type="button" data-category="gate" aria-pressed="false">論理ゲート</button><button type="button" data-category="circuit" aria-pressed="false">電気回路</button>
-      </nav>
+      <nav id="tool_categories" class="palette-categories" aria-label="部品の種類"></nav>
       <div id="tool_quick" class="palette-quick" aria-label="よく使う操作"></div>
-      <div class="palette-search"><input type="search" id="tool_search" aria-label="部品を検索" placeholder="部品を検索"><button type="button" id="tool_search_clear" aria-label="検索をクリア" hidden>×</button></div>
+      <div class="palette-search"><input type="search" id="tool_search" aria-label="すべての部品を検索" placeholder="すべての部品を検索"><button type="button" id="tool_search_clear" aria-label="検索をクリア" hidden>×</button></div>
       <div id="palette"></div><p id="tool_no_results" class="palette-no-results" role="status" hidden>見つかりません。別の名前で検索してください。</p>
     </aside>
-    <div class="canvas-panel"><div class="canvas-heading"><b>作図スペース</b><span class="canvas-instruction">図形を置いて、線でつなぎます</span><button class="ib sketch-entry" id="b_sketch" title="普段の AI で手書き画像を JSON に変換し、確認して取り込みます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h12l4 4v12H4zM16 4v4h4M8 15l3-3 2 2 3-3"/></svg><span><b>AIで手書き図を清書</b><small>いつもの AI で変換 → 結果を貼り付け</small></span></button></div><div id="wrap"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg><textarea id="edit" rows="1"></textarea></div></div>
+    <div class="canvas-panel"><div class="canvas-heading"><b>作図スペース</b><div class="canvas-actions"><button type="button" class="ib" id="d_templates">テンプレート</button><button type="button" class="ib" id="b_layout" title="選んだ状態・ブロックを矢印に沿って並べる。未選択なら図全体">自動整列</button><button type="button" class="ib" id="b_simulate" aria-pressed="false">シミュレーション</button></div><button class="ib sketch-entry" id="b_sketch" title="普段の AI で手書き画像を JSON に変換し、確認して取り込みます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h12l4 4v12H4zM16 4v4h4M8 15l3-3 2 2 3-3"/></svg><span><b>AIで手書き図を清書</b><small>いつもの AI で変換 → 結果を貼り付け</small></span></button></div><section id="simulation_controls" class="simulation-controls" aria-label="シミュレーション操作" hidden></section><div id="wrap"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg><textarea id="edit" rows="1"></textarea></div></div>
     <aside class="properties-panel" aria-label="選択したものの設定"><div class="panel-heading"><b>設定</b><span>選択したものを調整</span></div><div id="side"></div></aside>
   </div>
-  <div id="hint"></div>
+  <div class="diagram-footer">
+    <div id="hint"></div>
+    <div class="diagram-keys" aria-label="よく使うショートカット"><span>空白をダブルクリックで状態追加</span><span><kbd>Ctrl / ⌘</kbd> + <kbd>D</kbd> 複製</span><span><kbd>↑↓←→</kbd> 微移動</span><span><kbd>Esc</kbd> 解除</span></div>
+  </div>
 </div>
 
 <dialog id="sketch_dialog" class="sketch-dialog" aria-labelledby="sketch_title">

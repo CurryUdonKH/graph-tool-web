@@ -107,13 +107,26 @@ function draw(page, series, warns, info) {
 const panels = {
   data(page, series) {
     const st = page.S.st, sources = page.sources();
-    let h = `<div class="data-intro"><h3>重ねるデータ</h3><span>${series.filter(s => s.kind !== "theory").length} 系列</span></div>` + page.dropHTML();
+    const count = series.filter(s => s.kind !== "theory").length;
+    let h = `<div class="data-intro"><h3>重ねるデータ</h3>${count ? `<span>${count} 系列</span>` : ""}</div>`
+      + page.dropHTML() + '<div class="data-sources">';
     if (!page.fileExpanded && sources.length) page.fileExpanded = new Set(sources.slice(0, 3).map(f => f.name));
+    page.sourceOptionsExpanded ||= new Set();
     sources.forEach((f, fi) => {
       const nums = numericColumns(f.table), sel = st.sel[f.name];
+      const ready = Boolean(nums.length && sel);
       const sourceTitle = (f.sheet || f.name) + (f.range ? ` · ${rangeLabel(f.range)}` : "");
-      h += `<details class="card file-card" data-name="${esc(f.name)}" ${page.fileExpanded?.has(f.name) ? "open" : ""}><summary><span class="source-title"><span class="file-name" title="${esc(sourceTitle)}">${esc(sourceTitle)}</span>${f.sheet ? `<small title="${esc(f.name)}">${esc(f.name)}</small>` : ""}</span><span class="file-count">${sel?.ys.length || 0} 系列</span></summary><div class="file-settings">`;
-      if (!nums.length || !sel) h += `<div class="warn">数値の列が見つかりません。読み込み設定を確認してください。</div>`;
+      const originalName = f.workbookName || f.name;
+      const openRange = `<button type="button" class="${ready ? "source-text-button" : "btn primary source-recovery-button"}" data-f="${fi}" data-k="showraw">表・範囲を選ぶ</button>`;
+      const removeButton = `<button type="button" class="source-text-button source-remove" data-f="${fi}" data-k="remove">このデータを取り外す</button>`;
+      h += `<details class="card file-card" data-name="${esc(f.name)}" ${page.fileExpanded?.has(f.name) ? "open" : ""}>
+        <summary><span class="source-title"><span class="file-name" title="${esc(sourceTitle)}">${esc(sourceTitle)}</span>${f.sheet ? `<small title="${esc(originalName)}">${esc(originalName)}</small>` : ""}</span>
+        <span class="file-count${ready ? "" : " file-count-attention"}">${ready ? `${sel.ys.length} 系列` : "要確認"}</span></summary><div class="file-settings">`;
+      if (!ready) h += `<div class="source-recovery">
+        <div><strong>数値の列が見つかりません</strong><p>表を開き、列名と数値が入った範囲を選んでください。グラフに使わないファイルなら、取り外せます。</p></div>
+        <div class="source-recovery-actions">${openRange}${removeButton}</div>
+        ${page.sheetPickerHTML(f, fi)}
+      </div>`;
       else {
         for (const y of sel.ys) {
           const ref = seriesXRef(sel, y), value = ref ? JSON.stringify([ref.source, ref.column]) : "";
@@ -131,15 +144,31 @@ const panels = {
           h += `</select></label>${ref && ref.source !== f.name ? `<small class="series-origin" title="${esc(ref.source)}">参照元：${esc(ref.source)}</small>` : ""}</section>`;
         }
         const remaining = nums.filter(c => !sel.ys.includes(c));
-        if (remaining.length) h += `<div class="series-add"><select data-f="${fi}" data-k="series-add-pick" aria-label="${esc(f.name)}で追加する縦軸"><option value="">縦軸の列を選択…</option>${opts(remaining.map(c => [c,c]), "")}</select><button type="button" class="btn" data-f="${fi}" data-k="series-add" disabled>＋ 追加</button></div>`;
-        if (!sel.ys.length) h += `<p class="sub">縦軸を追加すると、グラフに表示されます。</p>`;
+        if (remaining.length) h += `<div class="series-add">
+          <label for="series-pick-${fi}">系列を追加</label>
+          <div class="series-add-row"><select id="series-pick-${fi}" data-f="${fi}" data-k="series-add-pick" aria-label="${esc(f.name)}で追加する縦軸"><option value="">縦軸の列を選ぶ</option>${opts(remaining.map(c => [c,c]), "")}</select>
+          <button type="button" class="btn primary" data-f="${fi}" data-k="series-add" disabled>追加</button></div>
+        </div>`;
       }
-      h += `<button class="btn wide" data-f="${fi}" data-k="range-add">＋ ${f.excel ? "同じシート" : "同じファイル"}の別範囲を追加</button>`;
-      h += `<details class="gear source-options"><summary>${f.excel ? "シート・範囲・読み込み設定" : "範囲・読み込み設定"}</summary><div><div class="source-tools"><button class="btn" data-f="${fi}" data-k="showraw">表・範囲を選ぶ</button></div>` + page.gearHTML(f, fi);
-      if (sel && nums.length) h += `<details class="gear"><summary>共通の横軸を変更</summary><div><label class="fld2"><span>このデータの基本の横軸</span><select data-f="${fi}" data-k="x">${opts(nums.map(c => [c,c]), sel.x)}</select></label><p class="sub">個別に横軸を選んだ系列は、その指定を保ちます。</p></div></details>`;
-      h += `</div></details></div></details>`;
+      const axisSettings = ready ? `<label class="fld2"><span>共通の横軸</span><select data-f="${fi}" data-k="x">${opts(nums.map(c => [c,c]), sel.x)}</select></label>` : "";
+      h += `<div class="source-secondary">${ready ? openRange : ""}
+        <details class="gear source-options" data-name="${esc(f.name)}" ${page.sourceOptionsExpanded.has(f.name) ? "open" : ""}>
+          <summary>データの設定</summary><div class="source-options-body">
+            ${ready ? `<fieldset><legend>重ねるデータを追加</legend>
+              <button type="button" class="btn" data-f="${fi}" data-k="range-add">${f.excel ? "同じシート" : "同じファイル"}の別範囲を追加</button>
+              ${page.addSheetHTML(f, fi)}
+            </fieldset>` : ""}
+            <fieldset><legend>読み込み・横軸</legend>
+              ${ready ? page.sheetPickerHTML(f, fi) : ""}
+              ${page.sourceReadingHTML(f, fi)}
+              ${axisSettings}
+            </fieldset>
+            ${ready ? removeButton : ""}
+          </div>
+        </details>
+      </div></div></details>`;
     });
-    return h + `<details class="gear data-help"><summary>データを重ねるには</summary><div class="sub">縦軸を追加すると同じグラフに重なります。横軸は各系列で選べます。別データの行は先頭から順に対応するので、「表・範囲を選ぶ」で使う行を調整してください。</div></details>` + page.howtoHTML();
+    return h + '</div><a class="data-help-link" href="help.html#scatter" target="_blank" rel="noopener">データの読み込み・重ね方のヘルプ ↗</a>';
   },
   fit(page, series) {
     if (!series.some(s => s.kind !== "theory")) return `<p class="sub">回帰直線は実測データに対して計算します。「データ」で縦軸を選んでください。</p>`;
@@ -193,7 +222,14 @@ const panels = {
 function bind(page, tab, body) {
   const st = page.S.st, on = (sel, ev, fn) => body.querySelectorAll(sel).forEach(n => n.addEventListener(ev, fn));
   if (tab === "data") {
-    on(".file-card", "toggle", e => { const el = e.currentTarget; if (!el.isConnected) return; if (el.open) page.fileExpanded.add(el.dataset.name); else page.fileExpanded.delete(el.dataset.name); });
+    const rememberDisclosure = (selector, expanded) => on(selector, "toggle", e => {
+      const item = e.currentTarget;
+      if (!item.isConnected) return;
+      if (item.open) expanded.add(item.dataset.name);
+      else expanded.delete(item.dataset.name);
+    });
+    rememberDisclosure(".file-card", page.fileExpanded);
+    rememberDisclosure(".source-options", page.sourceOptionsExpanded);
     on("[data-k=series-add-pick]", "change", e => {
       body.querySelector(`[data-k="series-add"][data-f="${e.target.dataset.f}"]`).disabled = !e.target.value;
     });

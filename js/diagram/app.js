@@ -1,7 +1,9 @@
 // 作図ページの上の帯:図の一覧・開く・名前・自動保存・一時保存と「戻す」・削除・書き出し・バックアップ
 // 保存先はブラウザの中(IndexedDB)。サーバーには何も送らない。
 
-import { initEditor, loadDoc, replaceDoc, getDoc, getPrims, flushChanges, zoomFit } from "./editor.js";
+import { initEditor, loadDoc, replaceDoc, getDoc, getPrims, flushChanges, zoomFit, committedDoc, currentView, restoreView } from "./editor.js";
+import { templates } from "./templates.mjs";
+import { mermaidSource, tikzSource } from "./text-export.mjs";
 import * as store from "../store.js";
 import { bindSketchImport } from "./sketch-ui.js";
 import { exportWithPreview } from "../exportdialog.js";
@@ -16,6 +18,23 @@ let cur = { id: null, seen: null, sig: null, defaultName: null };
 
 // 保存は 1 つずつ順番に行う(同時に書くと、新しい内容を古い内容で上書きしてしまうことがあるため)
 let chain = Promise.resolve();
+let nameTimer = null;
+function rememberView() {
+  if (!cur.id) return;
+  try { localStorage.setItem(`diagram_view_${cur.id}`, JSON.stringify(currentView())); } catch {}
+}
+function resumeView(id) {
+  try { restoreView(JSON.parse(localStorage.getItem(`diagram_view_${id}`))); } catch {}
+}
+function flushPage() {
+  rememberView();
+  flushChanges();
+  if (nameTimer !== null) {
+    clearTimeout(nameTimer);
+    nameTimer = null;
+    save();
+  }
+}
 function queue(fn) {
   const p = chain.then(fn);
   chain = p.catch(e => { console.error(e); setStatus(`⚠ 保存できませんでした`, true, String(e.message || e)); });
@@ -45,21 +64,22 @@ function currentName() {
 }
 
 // ---------------------------------------------------------------- 開く・新しく作る
-async function openDiagram(id) {
-  flushChanges();
+async function openDiagram(id, resume = true) {
+  flushPage();
   await chain;
   const rec = await store.getDiagram(id);
   if (!rec) { toast("その図が見つかりませんでした"); await refreshList(); return; }
   loadDoc(rec.doc);
   cur = { id: rec.id, seen: rec.updated, sig: JSON.stringify([rec.name, rec.doc]), defaultName: null };
   $("d_name").value = rec.name;
+  if (resume) resumeView(rec.id);
   setStatus(`✓ 保存済み`, false, `${mdhm(new Date(rec.updated))} に保存した図`);
   await store.setSetting("lastDiagram", rec.id);
   await refreshList();
 }
 
 async function newDiagram() {
-  flushChanges();
+  flushPage();
   await chain;
   loadDoc(null);
   cur = { id: null, seen: null, sig: null, defaultName: null };
@@ -72,7 +92,7 @@ async function newDiagram() {
 // ---------------------------------------------------------------- 自動保存
 function save() { return queue(doSave); }
 async function doSave() {
-  const doc = getDoc();
+  const doc = committedDoc();
   if (!cur.id && !doc.items.length) return;          // 何も描いていない新しい図は保存しない
   let name = currentName();
   if (JSON.stringify([name, doc]) === cur.sig) return;
@@ -90,6 +110,7 @@ async function doSave() {
   await store.putDiagram(rec);
   cur.id = rec.id; cur.seen = now; cur.sig = JSON.stringify([name, doc]);
   if (document.activeElement !== $("d_name") && $("d_name").value.trim() !== name) $("d_name").value = name;
+  rememberView();
   setStatus(`✓ 保存済み ${hm(new Date())}`, false, "自動で保存しました");
   store.notify({ type: "saved", id: rec.id });
   if (created) await store.setSetting("lastDiagram", rec.id);
@@ -220,6 +241,7 @@ async function openMerge() {
 // ---------------------------------------------------------------- 削除
 async function deleteCurrent() {
   if (!cur.id) return;
+  const deletedId = cur.id;
   const name = $("d_name").value.trim() || currentName();
   const ok = await dialog("図を削除", `<p>「${esc(name)}」を削除します。一時保存したものも消えます。<b>元に戻せません。</b></p>`,
     [{ label: "やめる", value: false }, { label: "削除する", cls: "danger", value: true }]);
@@ -230,6 +252,7 @@ async function deleteCurrent() {
     store.notify({ type: "deleted", id: cur.id });
     cur = { id: null, seen: null, sig: null, defaultName: null };
   });
+  try { localStorage.removeItem(`diagram_view_${deletedId}`); } catch {}
   loadDoc(null);
   $("d_name").value = "";
   setStatus("");
@@ -241,13 +264,16 @@ async function deleteCurrent() {
 // ---------------------------------------------------------------- 書き出し
 async function doExport(fmt = null) {
   flushChanges();
+  const doc = committedDoc();
   const prims = getPrims();
   if (!prims.length) { toast("まだ何も描かれていません"); return; }
   const busy = setTimeout(() => $("busy").classList.add("show"), 250);   // 初回はフォントなどの読み込みで少し待つ
   try {
-    const note = "描いた範囲だけを書き出します(グリッド・下絵・選択の印は入りません)。" + (getDoc().circuitSketchClean ? " 清書した回路は書き出し時に幅を最大16.9 cmに縮小します（線や文字も同じ倍率で縮小）。" : "");
+    const note = "描いた範囲だけを書き出します(グリッド・下絵・選択の印は入りません)。" + (doc.circuitSketchClean ? " 清書した回路は書き出し時に幅を最大16.9 cmに縮小します（線や文字も同じ倍率で縮小）。" : "");
     await exportWithPreview(fmt, prims, currentName(), null, note,
-      () => { clearTimeout(busy); $("busy").classList.remove("show"); }, getDoc().circuitSketchClean ? 480 : null);
+      () => { clearTimeout(busy); $("busy").classList.remove("show"); }, doc.circuitSketchClean ? 480 : null, {
+        mmd: () => mermaidSource(doc), tex: () => tikzSource(prims),
+      });
   } catch (e) {
     console.error(e);
     dialog("書き出せませんでした", `<p>${esc(e.message || e)}</p>`);
@@ -256,14 +282,49 @@ async function doExport(fmt = null) {
   }
 }
 
+async function openTemplates() {
+  flushChanges();
+  const result = dialog("テンプレートから新しい図を作る", `<div class="locate-list">${templates.map(({ name, description }, i) =>
+    `<button type="button" class="locate-part" data-template="${i}"><span><b>${esc(name)}</b><small>${esc(description)}</small></span><span aria-hidden="true">↗</span></button>`).join("")}</div>`);
+  let chosen;
+  $("dlg_b").querySelectorAll("[data-template]").forEach(button => {
+    button.onclick = () => { chosen = templates[Number(button.dataset.template)]; $("dlg").close(); };
+  });
+  await result;
+  if (!chosen) return;
+  try {
+    flushPage();
+    const entry = await queue(async () => {
+      const names = (await store.listDiagrams()).map(record => record.name);
+      const name = nextName(chosen.file, names);
+      const now = store.nowISO();
+      const items = chosen.items();
+      const record = {
+        id: store.newId(), name, created: now, updated: now, snapshots: [],
+        doc: { items, nextId: items.length + 1 },
+      };
+      await store.addDiagram(record);
+      store.notify({ type: "saved", id: record.id });
+      return record;
+    });
+    await openDiagram(entry.id);
+  } catch (error) {
+    console.error(error);
+    toast("テンプレートを開けませんでした");
+  }
+}
+
 // ---------------------------------------------------------------- はじめ
 async function start() {
   initEditor({ onChange: () => save() });
 
   $("d_pick").onchange = e => e.target.value === "__new__" ? newDiagram() : openDiagram(e.target.value);
-  let nameTimer = null;
-  $("d_name").addEventListener("input", () => { clearTimeout(nameTimer); nameTimer = setTimeout(save, 500); });
-  $("d_name").addEventListener("change", () => { clearTimeout(nameTimer); save(); });
+  $("d_name").addEventListener("input", () => {
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => { nameTimer = null; save(); }, 500);
+  });
+  $("d_name").addEventListener("change", () => { clearTimeout(nameTimer); nameTimer = null; save(); });
+  $("d_templates").onclick = openTemplates;
   $("d_name").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); });
   $("d_snap").onclick = () => takeSnapshot();
   bindPop("d_restore", "p_restore", fillRestore);
@@ -286,8 +347,8 @@ async function start() {
   $("d_export").onclick = () => doExport();
 
   // 画面を閉じる・隠すときは、待っている変更をすぐ保存する
-  addEventListener("pagehide", flushChanges);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushChanges(); });
+  addEventListener("pagehide", flushPage);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPage(); });
   // 別の画面(タブ)で保存・削除されたら、一覧を新しくする
   store.onNotify(() => refreshList());
 
