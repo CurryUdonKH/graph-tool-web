@@ -2385,7 +2385,7 @@ function bindContextMenu() {
     }
   });
   // メニューの外をクリック・Esc・画面のスクロールや大きさの変更で閉じる
-  document.addEventListener("mousedown", ev => { if (!ev.target.closest("#ctx_menu")) closeContextMenu(); }, true);
+  document.addEventListener("mousedown", ev => { if (!ev.target.closest?.("#ctx_menu")) closeContextMenu(); }, true);
   document.addEventListener("keydown", ev => {
     if (!$("ctx_menu").classList.contains("open")) return;
     if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeContextMenu(); }

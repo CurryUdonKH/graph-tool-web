@@ -12,11 +12,11 @@
 <link rel="preload" href="fonts/NotoSansJP-Regular.otf" as="fetch" type="font/otf" crossorigin>
 </head>
 <body>
-<noscript><p style="padding:16px">状態遷移図・ブロック図・論理回路をマウスで描くツールです。使うには JavaScript を有効にしてください。 <a href="help.html">使い方</a></p></noscript>
+<noscript><p style="padding:16px">状態遷移図・ブロック図・論理回路をマウスで描くツールです。使うには JavaScript を有効にしてください。 <a href="help">使い方</a></p></noscript>
 <header id="bar">
   <div class="bar-navigation">
   <a class="brand" href="./" title="トップページへ"><img src="favicon.svg" alt="" width="22" height="22"><span>グラフ作成</span></a>
-  <nav class="apps" aria-label="道具を切り替える"><a href="diagram.html" class="on" aria-current="page">図の作成</a><a href="scatter.html" title="散布図はベータ版(試作版)です">散布図<small>ベータ版</small></a></nav>
+  <nav class="apps" aria-label="道具を切り替える"><a href="diagram" class="on" aria-current="page">図の作成</a><a href="scatter" title="散布図はベータ版(試作版)です">散布図<small>ベータ版</small></a></nav>
   </div>
   <div class="bar-document">
   <div class="doc">
@@ -44,7 +44,7 @@
   <button class="btn primary" id="d_export" title="描いた範囲だけを書き出します(グリッド・下絵・選択の印は入りません)。形式と保存先は、次の画面で選べます">書き出す</button>
   <div class="popwrap"><button class="btn icon" id="d_more" title="使い方・数式の書き方・保存について" aria-label="ヘルプ">？</button>
     <div class="pop" id="p_more">
-      <a class="item" href="help.html" target="_blank" rel="noopener">使い方(別のタブで開く)</a>
+      <a class="item" href="help" target="_blank" rel="noopener">使い方(別のタブで開く)</a>
       <button class="item" id="m_keys">⌨ ショートカット一覧</button>
       <button class="item" id="m_math">∑ 数式の書き方(上付き・下付き・ギリシャ文字)</button>
       <button class="item" id="m_about">ⓘ 保存について</button>
