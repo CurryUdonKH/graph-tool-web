@@ -1,0 +1,15 @@
+{"version":1,"nodes":[
+{"id":"laser","type":"symbol","kind":"laser","x":18,"y":228,"w":122,"h":52,"text":"レーザー"},
+{"id":"bs","type":"symbol","kind":"beam_splitter","x":302,"y":226,"w":58,"h":58,"text":""},
+{"id":"m1","type":"symbol","kind":"mirror","x":560,"y":186,"w":20,"h":140,"text":""},
+{"id":"m2","type":"symbol","kind":"mirror","x":262,"y":40,"w":138,"h":20,"text":"","rotation":270},
+{"id":"det","type":"symbol","kind":"detector","x":296,"y":432,"w":70,"h":48,"text":"","rotation":90},
+{"id":"t1","type":"text","x":600,"y":240,"w":40,"h":24,"text":"$M_1$"},
+{"id":"t2","type":"text","x":410,"y":36,"w":40,"h":24,"text":"$M_2$"},
+{"id":"t3","type":"text","x":380,"y":440,"w":60,"h":24,"text":"検出器"}],
+"edges":[
+{"id":"r1","from":{"node":"laser","side":"right"},"to":{"x":331,"y":255},"arrow":"none","label":""},
+{"id":"r2","from":{"x":331,"y":255},"to":{"node":"m1","side":"left"},"arrow":"both","label":""},
+{"id":"r3","from":{"x":331,"y":255},"to":{"node":"m2","side":"bottom"},"arrow":"both","label":""},
+{"id":"r4","from":{"x":331,"y":255},"to":{"node":"det","side":"top"},"arrow":"end","label":""}],
+"uncertain":[]}

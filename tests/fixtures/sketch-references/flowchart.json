@@ -1,0 +1,17 @@
+{"version":1,"nodes":[
+{"id":"start","type":"symbol","kind":"terminator","x":200,"y":20,"w":160,"h":56,"text":"開始"},
+{"id":"in","type":"symbol","kind":"io","x":196,"y":118,"w":170,"h":64,"text":"x を入力"},
+{"id":"dec","type":"symbol","kind":"decision","x":196,"y":224,"w":170,"h":108,"text":"x ≥ 0 ?"},
+{"id":"p1","type":"rect","x":200,"y":378,"w":160,"h":62,"text":"y ← x"},
+{"id":"p2","type":"rect","x":438,"y":246,"w":160,"h":62,"text":"y ← −x"},
+{"id":"out","type":"symbol","kind":"io","x":196,"y":480,"w":170,"h":62,"text":"y を出力"},
+{"id":"end","type":"symbol","kind":"terminator","x":200,"y":582,"w":160,"h":56,"text":"終了"}],
+"edges":[
+{"id":"a1","from":{"node":"start","side":"bottom"},"to":{"node":"in","side":"top"},"arrow":"end","label":""},
+{"id":"a2","from":{"node":"in","side":"bottom"},"to":{"node":"dec","side":"top"},"arrow":"end","label":""},
+{"id":"a3","from":{"node":"dec","side":"bottom"},"to":{"node":"p1","side":"top"},"arrow":"end","label":"Yes"},
+{"id":"a4","from":{"node":"dec","side":"right"},"to":{"node":"p2","side":"left"},"arrow":"end","label":"No"},
+{"id":"a5","from":{"node":"p1","side":"bottom"},"to":{"node":"out","side":"top"},"arrow":"end","label":""},
+{"id":"a6","from":{"node":"p2","side":"bottom"},"to":{"node":"out","side":"right"},"style":"elbow","points":[{"x":516,"y":510}],"arrow":"end","label":""},
+{"id":"a7","from":{"node":"out","side":"bottom"},"to":{"node":"end","side":"top"},"arrow":"end","label":""}],
+"uncertain":[]}

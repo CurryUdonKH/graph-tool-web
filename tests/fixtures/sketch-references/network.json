@@ -1,0 +1,16 @@
+{"version":1,"nodes":[
+{"id":"pc","type":"symbol","kind":"pc","x":40,"y":196,"w":82,"h":72,"text":""},
+{"id":"rt","type":"symbol","kind":"router","x":216,"y":204,"w":92,"h":60,"text":""},
+{"id":"fw","type":"symbol","kind":"firewall","x":372,"y":202,"w":80,"h":62,"text":""},
+{"id":"cl","type":"symbol","kind":"cloud","x":510,"y":166,"w":176,"h":112,"text":"インターネット"},
+{"id":"sv","type":"symbol","kind":"server","x":752,"y":180,"w":62,"h":100,"text":""},
+{"id":"l1","type":"text","x":40,"y":278,"w":82,"h":22,"text":"利用者 PC"},
+{"id":"l2","type":"text","x":216,"y":278,"w":92,"h":22,"text":"ルーター"},
+{"id":"l3","type":"text","x":356,"y":278,"w":110,"h":22,"text":"ファイアウォール"},
+{"id":"l4","type":"text","x":742,"y":290,"w":82,"h":22,"text":"Web サーバー"}],
+"edges":[
+{"id":"c1","from":{"node":"pc","side":"right"},"to":{"node":"rt","side":"left"},"arrow":"none","label":""},
+{"id":"c2","from":{"node":"rt","side":"right"},"to":{"node":"fw","side":"left"},"arrow":"none","label":""},
+{"id":"c3","from":{"node":"fw","side":"right"},"to":{"node":"cl","side":"left"},"arrow":"none","label":""},
+{"id":"c4","from":{"node":"cl","side":"right"},"to":{"node":"sv","side":"left"},"arrow":"none","label":""}],
+"uncertain":[]}

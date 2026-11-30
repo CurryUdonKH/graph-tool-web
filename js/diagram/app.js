@@ -70,6 +70,7 @@ async function openDiagram(id, resume = true) {
   const rec = await store.getDiagram(id);
   if (!rec) { toast("その図が見つかりませんでした"); await refreshList(); return; }
   loadDoc(rec.doc);
+  showSketchNotes(rec.sketchNotes);
   cur = { id: rec.id, seen: rec.updated, sig: JSON.stringify([rec.name, rec.doc]), defaultName: null };
   $("d_name").value = rec.name;
   if (resume) resumeView(rec.id);
@@ -78,10 +79,30 @@ async function openDiagram(id, resume = true) {
   await refreshList();
 }
 
+// AI 取り込みで出た注意事項は図に保存し、右欄の上に残して見られるようにする
+function showSketchNotes(notes) {
+  const box = $("sketch_notes"), list = $("sketch_notes_list");
+  list.replaceChildren(...(notes || []).map(t => Object.assign(document.createElement("li"), { textContent: t })));
+  $("sketch_notes_count").textContent = notes?.length ? `(${notes.length} 件)` : "";
+  box.hidden = !notes?.length; box.open = true;
+}
+function dismissSketchNotes() {
+  const id = cur.id;
+  showSketchNotes(null);
+  if (!id) return;
+  queue(async () => {
+    const rec = await store.getDiagram(id);
+    if (!rec || !rec.sketchNotes) return;
+    delete rec.sketchNotes;           // 更新時刻は変えない(図の中身は変わっていないため)
+    await store.putDiagram(rec);
+  });
+}
+
 async function newDiagram() {
   flushPage();
   await chain;
   loadDoc(null);
+  showSketchNotes(null);
   cur = { id: null, seen: null, sig: null, defaultName: null };
   $("d_name").value = "";
   setStatus("");
@@ -336,13 +357,14 @@ async function start() {
     await chain;
     const name = nextName("fig", (await store.listDiagrams()).map(r => r.name));
     const now = store.nowISO();
-    const rec = { id: store.newId(), name, created: now, updated: now, doc: clone(doc), snapshots: [], sketchOriginal: clone(source.original), sketchSource: source.input };
+    const rec = { id: store.newId(), name, created: now, updated: now, doc: clone(doc), snapshots: [], sketchOriginal: clone(source.original), sketchSource: source.input, ...(source.warnings?.length ? { sketchNotes: source.warnings } : {}) };
     await store.addDiagram(rec); // add は ID が衝突した場合に失敗し、既存の図を変更しない。
     store.notify({ type: "saved", id: rec.id });
     try { await openDiagram(rec.id); zoomFit(1); }
     catch (e) { console.error(e); toast("図は作成されましたが開けませんでした。一覧から開いてください。"); }
   });
   bindMoreMenu({ beforeBackup: async () => { flushChanges(); await chain; }, onImported: refreshList });
+  $("sketch_notes_done").onclick = dismissSketchNotes;
   $("d_delete").onclick = deleteCurrent;
   $("d_export").onclick = () => doExport();
 

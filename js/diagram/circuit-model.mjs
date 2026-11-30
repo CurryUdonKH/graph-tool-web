@@ -19,6 +19,19 @@ export const CIRCUIT_TYPES = Object.freeze({
   nmos: { pins: ['gate', 'drain', 'source'], width: 120, height: 120 },
   pmos: { pins: ['gate', 'drain', 'source'], width: 120, height: 120 },
   ground: { pins: ['terminal'], width: 80, height: 80 },
+  led: { pins: ['anode', 'cathode'], width: 120, height: 80 },
+  lamp: { pins: ['a', 'b'], width: 120, height: 80 },
+  motor: { pins: ['a', 'b'], width: 120, height: 80 },
+  voltmeter: { pins: ['positive', 'negative'], width: 120, height: 80 },
+  ammeter: { pins: ['positive', 'negative'], width: 120, height: 80 },
+  galvanometer: { pins: ['a', 'b'], width: 120, height: 80 },
+  fuse: { pins: ['a', 'b'], width: 120, height: 80 },
+  npn: { pins: ['base', 'collector', 'emitter'], width: 120, height: 120 },
+  pnp: { pins: ['base', 'collector', 'emitter'], width: 120, height: 120 },
+  zener: { pins: ['anode', 'cathode'], width: 120, height: 80 },
+  photodiode: { pins: ['anode', 'cathode'], width: 120, height: 80 },
+  solar_cell: { pins: ['positive', 'negative'], width: 120, height: 80 },
+  antenna: { pins: ['terminal'], width: 80, height: 80 },
 });
 
 export const CIRCUIT_PIN_NUMBERS = Object.freeze({
@@ -27,18 +40,40 @@ export const CIRCUIT_PIN_NUMBERS = Object.freeze({
   optocoupler: { anode: '1', cathode: '2', collector: '4', emitter: '3' },
 });
 
+// 部品の形を決める数値(rotation:90 度ごとの向き、tilt:さらに傾ける角度 0〜90 未満、
+// scaleX・scaleY:回転前の向きでの拡大率)。どれも省略時は今までどおりの形になる。
+function circuitTransform(component) {
+  const rotation = component.rotation ?? 0, tilt = component.tilt ?? 0, sx = component.scaleX ?? 1, sy = component.scaleY ?? 1;
+  if (![0, 90, 180, 270].includes(rotation) || !Number.isFinite(tilt) || tilt < 0 || tilt >= 90 ||
+      !Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) return null;
+  const c = Math.cos(tilt * Math.PI / 180), n = Math.sin(tilt * Math.PI / 180);
+  const local = (x, y) => {
+    x *= sx; y *= sy;
+    [x, y] = rotation === 0 ? [x, y] : rotation === 90 ? [-y, x] : rotation === 180 ? [-x, -y] : [y, -x];
+    return tilt ? [x * c - y * n, x * n + y * c] : [x, y];
+  };
+  return { rotation, tilt, sx, sy, local };
+}
+// 回転・拡大したあとの外枠の幅と高さ(画面上の選択枠と当たり判定に使う)
+export function circuitBox(component) {
+  const spec = CIRCUIT_TYPES[component.type], t = spec && circuitTransform(component);
+  if (!t) throw new Error('部品の種類、大きさ、向きが正しくありません');
+  if (component.type === 'ground' && !t.tilt && t.sx === t.sy) return { w: spec.width * t.sx, h: spec.height * t.sy };
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => t.local(u * spec.width / 2, v * spec.height / 2));
+  const span = k => Math.max(...corners.map(p => p[k])) - Math.min(...corners.map(p => p[k]));
+  return { w: Math.round(span(0) * 1e6) / 1e6, h: Math.round(span(1) * 1e6) / 1e6 };
+}
+
 // 原点は記号の中心。回転しても端子名は変わらない。
 export function circuitPins(component) {
   const spec = CIRCUIT_TYPES[component.type];
-  if (!Object.hasOwn(CIRCUIT_TYPES, component.type) || !spec || !Number.isFinite(component.x) || !Number.isFinite(component.y) ||
-      ![0, 90, 180, 270].includes(component.rotation ?? 0)) throw new Error('部品の種類、位置、向きが正しくありません');
-  const rotation = component.rotation ?? 0;
-  const rotate = ({ x, y }) => rotation === 0 ? { x, y } : rotation === 90 ? { x: -y, y: x } :
-    rotation === 180 ? { x: -x, y: -y } : { x: y, y: -x };
-  const points = component.type === 'opamp' ? [{x:-80,y:-40},{x:-80,y:40},{x:80,y:0}] : component.type === 'optocoupler' ? [{x:-100,y:-40},{x:-100,y:40},{x:100,y:-40},{x:100,y:40}] : ['nmos', 'pmos'].includes(component.type) ? [{ x: -60, y: 0 }, { x: 20, y: component.type === 'nmos' ? -60 : 60 }, { x: 20, y: component.type === 'nmos' ? 60 : -60 }] : component.type === 'ground' ? [{ x: 0, y: -40 }] : [{ x: -60, y: 0 }, { x: 60, y: 0 }];
+  const t = Object.hasOwn(CIRCUIT_TYPES, component.type) && spec ? circuitTransform(component) : null;
+  if (!t || !Number.isFinite(component.x) || !Number.isFinite(component.y)) throw new Error('部品の種類、位置、向きが正しくありません');
+  const points = component.type === 'opamp' ? [{x:-80,y:-40},{x:-80,y:40},{x:80,y:0}] : component.type === 'optocoupler' ? [{x:-100,y:-40},{x:-100,y:40},{x:100,y:-40},{x:100,y:40}] : ['npn', 'pnp'].includes(component.type) ? [{ x: -60, y: 0 }, { x: 20, y: component.type === 'npn' ? -60 : 60 }, { x: 20, y: component.type === 'npn' ? 60 : -60 }] : ['nmos', 'pmos'].includes(component.type) ? [{ x: -60, y: 0 }, { x: 20, y: component.type === 'nmos' ? -60 : 60 }, { x: 20, y: component.type === 'nmos' ? 60 : -60 }] : component.type === 'ground' ? [{ x: 0, y: -40 }] : component.type === 'antenna' ? [{ x: 0, y: 40 }] : [{ x: -60, y: 0 }, { x: 60, y: 0 }];
+  const round = v => t.tilt ? Math.round(v * 1e6) / 1e6 : v;
   return Object.fromEntries(spec.pins.map((name, i) => {
-    const p = rotate(points[i]);
-    return [name, { x: component.x + p.x, y: component.y + p.y }];
+    const [x, y] = t.local(points[i].x, points[i].y);
+    return [name, { x: round(component.x + x), y: round(component.y + y) }];
   }));
 }
 
@@ -98,17 +133,20 @@ export function analyzeCircuit({ components, junctions, wires }) {
 // 図の画面と書き出しで共通に使える描画一覧。文字は回転させず読みやすく置く。
 export function circuitPrimitives(component) {
   circuitPins(component); // 種類・座標・向きを検証する
-  const rotation = component.rotation ?? 0, lw = component.lw ?? 1.5;
+  const rotation = component.rotation ?? 0, lw = component.lw ?? 1.5, tf = circuitTransform(component);
   if (!Number.isFinite(lw) || lw <= 0) throw new Error('線の太さが正しくありません');
-  const xy = (x, y) => {
-    const p = rotation === 0 ? [x, y] : rotation === 90 ? [-y, x] : rotation === 180 ? [-x, -y] : [y, -x];
-    return [component.x + p[0], component.y + p[1]];
-  };
+  const xy = (x, y) => { const p = tf.local(x, y); return [component.x + p[0], component.y + p[1]]; };
   const path = (points, fill) => ({ k: 'path', cmds: points.map(([x, y], i) => [i ? 'L' : 'M', ...xy(x, y)]), lw, ...(fill ? { fill } : {}) });
   const line = (x1, y1, x2, y2) => path([[x1, y1], [x2, y2]]);
-  const circle = (x, y, r) => { const [cx, cy] = xy(x, y); return { k: 'ellipse', cx, cy, rx: r, ry: r, lw, fill: '#ffffff' }; };
+  const circle = (x, y, r) => {
+    if (tf.sx === tf.sy) { const [cx, cy] = xy(x, y); return { k: 'ellipse', cx, cy, rx: r * tf.sx, ry: r * tf.sx, lw, fill: '#ffffff' }; }
+    const k = 0.5523 * r;   // 縦横の比を変えた円は、4 本の曲線で楕円として描く(傾けても形が崩れない)
+    return { k: 'path', lw, fill: '#ffffff', cmds: [['M', ...xy(x + r, y)],
+      ['C', ...xy(x + r, y + k), ...xy(x + k, y + r), ...xy(x, y + r)], ['C', ...xy(x - k, y + r), ...xy(x - r, y + k), ...xy(x - r, y)],
+      ['C', ...xy(x - r, y - k), ...xy(x - k, y - r), ...xy(x, y - r)], ['C', ...xy(x + k, y - r), ...xy(x + r, y - k), ...xy(x + r, y)], ['Z']] };
+  };
   const out = [];
-  const mosfet = ['nmos', 'pmos'].includes(component.type);
+  const mosfet = ['nmos', 'pmos'].includes(component.type), bjt = ['npn', 'pnp'].includes(component.type);
   const textAt = (s, x, y, size = 12) => { const [tx, ty] = xy(x, y); return { k:'text', x:tx, y:ty, s, size, ha:'center', va:'center' }; };
   if (component.type === 'opamp') {
     out.push(path([[-40,-70],[60,0],[-40,70],[-40,-70]], '#ffffff'),
@@ -137,6 +175,22 @@ export function circuitPrimitives(component) {
         out.push({ k: 'text', x: tx, y: ty, s, size: 12, ha: 'center', va: 'center' });
       }
     }
+  } else if (bjt) {
+    // バイポーラトランジスタ。矢印はエミッタの向き(NPN は外向き、PNP は内向き)。
+    // NPN はコレクタが上・エミッタが下、PNP はエミッタが上・コレクタが下(電流が上から下へ流れる向き)。
+    const up = component.type === 'npn' ? 'C' : 'E', down = component.type === 'npn' ? 'E' : 'C';
+    out.push(line(-60, 0, -14, 0), line(-14, -26, -14, 26),
+      path([[-14, -12], [20, -36], [20, -60]]), path([[-14, 12], [20, 36], [20, 60]]));
+    const head = (tipX, tipY, fromX, fromY) => {
+      const L = Math.hypot(tipX - fromX, tipY - fromY), ux = (tipX - fromX) / L, uy = (tipY - fromY) / L;
+      out.push(path([[tipX - ux * 11 - uy * 5, tipY - uy * 11 + ux * 5], [tipX, tipY], [tipX - ux * 11 + uy * 5, tipY - uy * 11 - ux * 5]], '#000000'));
+    };
+    if (component.type === 'npn') head(14, 32, -14, 12);
+    else head(-6, -18, 20, -36);
+    if (component.pinLabels !== false) for (const [t, x, y] of [['B', -44, -12], [up, 34, -48], [down, 34, 48]]) out.push(textAt(t, x, y));
+  } else if (component.type === 'antenna') {
+    // 端子は下。逆三角のアンテナ。
+    out.push(line(0, 40, 0, -8), path([[0, -8], [-22, -36], [22, -36], [0, -8]]));
   } else if (component.type !== 'ground') {
     out.push(line(-60, 0, -30, 0), line(30, 0, 60, 0));
     if (['resistor', 'variable_resistor'].includes(component.type)) out.push(path([[-30, -14], [30, -14], [30, 14], [-30, 14], [-30, -14]], '#ffffff'));
@@ -187,6 +241,34 @@ export function circuitPrimitives(component) {
         ['C', ...xy(5, 12), ...xy(14, 12), ...xy(18, 0)],
       ] });
     }
+    // 計器・電球・モーターは丸の中に記号。文字は回転しても読めるように立てたまま描く。
+    const meter = { voltmeter: 'V', ammeter: 'A', galvanometer: 'G', motor: 'M' }[component.type];
+    if (meter) out.push(circle(0, 0, 30), textAt(meter, 0, 0, 22));
+    if (['voltmeter', 'ammeter'].includes(component.type)) out.push(line(-27, -26, -19, -26), line(-23, -30, -23, -22));
+    if (component.type === 'lamp') {
+      const d = 30 * Math.SQRT1_2;
+      out.push(circle(0, 0, 30), line(-d, -d, d, d), line(-d, d, d, -d));
+    }
+    if (component.type === 'fuse') out.push(path([[-30, -10], [30, -10], [30, 10], [-30, 10], [-30, -10]], '#ffffff'), line(-30, 0, 30, 0));
+    // 光が入る向きの矢印(フォトダイオード・太陽電池)。先端が記号の側。
+    const lightIn = dx => out.push(line(dx - 12, -38, dx, -26), path([[dx - 7, -26], [dx, -26], [dx, -33]]));
+    if (component.type === 'zener') {
+      out.push(path([[-30, -20], [10, 0], [-30, 20], [-30, -20]], '#ffffff'), path([[4, -26], [10, -20], [10, 20], [16, 26]]), line(10, 0, 30, 0));
+    }
+    if (component.type === 'photodiode') {
+      out.push(path([[-30, -20], [10, 0], [-30, 20], [-30, -20]], '#ffffff'), line(10, -20, 10, 20), line(10, 0, 30, 0));
+      for (const dx of [-4, 10]) lightIn(dx);
+    }
+    if (component.type === 'solar_cell') {
+      out.push(line(-30, 0, -8, 0), line(8, 0, 30, 0), line(-8, -22, -8, 22), line(8, -12, 8, 12));
+      for (const dx of [-14, 2]) lightIn(dx);
+    }
+    if (component.type === 'led') {
+      out.push(path([[-30, -20], [10, 0], [-30, 20], [-30, -20]], '#ffffff'), line(10, -20, 10, 20), line(10, 0, 30, 0));
+      for (const dx of [-12, 2]) {
+        out.push(line(dx, -24, dx + 12, -36), path([[dx + 5, -36], [dx + 12, -36], [dx + 12, -29]]));
+      }
+    }
     if (component.type === 'current_source') {
       // 矢印は a から b の向き。回転しても端子 ID と方向の関係を保つ。
       out.push(circle(0, 0, 30), line(-15, 0, 15, 0), path([[7, -8], [15, 0], [7, 8]]));
@@ -201,9 +283,16 @@ export function circuitPrimitives(component) {
     for (const [pin, point] of Object.entries(positions)) if (numbers[pin]) out.push(textAt(String(numbers[pin]), ...point));
   }
   const label = [component.type === 'opamp' ? '' : component.name, component.value].filter(v => typeof v === 'string' && v.trim()).join('  ');
-  if (label && ['opamp', 'optocoupler'].includes(component.type)) out.push({k:'text',x:component.x,y:component.y + (component.type === 'optocoupler' ? -96 : 96),s:label,size:component.fontSize ?? 16,ha:'center',va:'center'});
-  else if (label && mosfet) out.push({ k: 'text', x: component.x + (rotation % 180 ? 0 : 72), y: component.y + (rotation % 180 ? 72 : 0), s: label, size: component.fontSize ?? 16, ha: rotation % 180 ? 'center' : 'left', va: 'center' });
-  else if (label) out.push({ k: 'text', x: component.x + (rotation % 180 ? 48 : 0), y: component.y + (rotation % 180 ? 0 : 48), s: label, size: component.fontSize ?? 16, ha: rotation % 180 ? 'left' : 'center', va: 'center' });
+  // 名前・値は部品の外枠から同じすき間をあけて置く(拡大・傾けたときは外枠の広がりだけずらす)
+  const spec = CIRCUIT_TYPES[component.type], box = circuitBox(component);
+  const base = rotation % 180 ? { w: spec.height, h: spec.width } : { w: spec.width, h: spec.height };
+  const gx = (box.w - base.w) / 2, gy = (box.h - base.h) / 2;
+  if (label && ['opamp', 'optocoupler'].includes(component.type)) out.push({k:'text',x:component.x,y:component.y + (component.type === 'optocoupler' ? -96 - gy : 96 + gy),s:label,size:component.fontSize ?? 16,ha:'center',va:'center'});
+  else if (label && (mosfet || bjt)) out.push({ k: 'text', x: component.x + (rotation % 180 ? 0 : 72 + gx), y: component.y + (rotation % 180 ? 72 + gy : 0), s: label, size: component.fontSize ?? 16, ha: rotation % 180 ? 'center' : 'left', va: 'center' });
+  else if (label) out.push({ k: 'text', x: component.x + (rotation % 180 ? 48 + gx : 0), y: component.y + (rotation % 180 ? 0 : 48 + gy), s: label, size: component.fontSize ?? 16, ha: rotation % 180 ? 'left' : 'center', va: 'center' });
+  // その部品だけの文字の倍率(図全体の文字の大きさとは別に掛け合わせる)
+  const ts = component.textScale ?? 1;
+  if (Number.isFinite(ts) && ts > 0 && ts !== 1) for (const p of out) if (p.k === 'text') p.size *= ts;
   return out;
 }
 

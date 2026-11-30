@@ -28,8 +28,9 @@ test('未対応の項目と型、数値、参照、重複 ID を拒否', () => {
 test('件数・サイズ上限を拒否し、注意事項と文字を保持', () => {
   let v = valid(); v.nodes = Array.from({ length: 201 }, (_, i) => ({ ...v.nodes[0], id: `n${i}` })); assert.throws(() => parse(v), /200/);
   assert.throws(() => parseSketch(' '.repeat(SKETCH_MAX_BYTES + 1)), /256 KB/);
-  v = valid(); v.uncertain = ['矢印の向きは不明']; v.nodes[0].text = '<img src=x> $x$';
-  const result = parse(v); assert.deepEqual(result.warnings, ['矢印の向きは不明']); assert.equal(result.doc.items[0].text, '<img src=x> \\$x\\$');
+  v = valid(); v.uncertain = ['矢印の向きは不明']; v.nodes[0].text = '<img src=x> $x$ と 5$';
+  // $...$ で囲んだ部分は数式、閉じていない $ は文字のまま
+  const result = parse(v); assert.deepEqual(result.warnings, ['矢印の向きは不明']); assert.equal(result.doc.items[0].text, '<img src=x> $x$ と 5\\$');
 });
 
 test('台形・多角形の形を検証し、あいまいな接続を拒否', () => {

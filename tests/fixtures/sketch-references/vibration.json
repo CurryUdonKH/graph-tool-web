@@ -1,0 +1,10 @@
+{"version":1,"nodes":[
+{"id":"wall","type":"symbol","kind":"wall","x":38,"y":96,"w":22,"h":170,"text":"","rotation":90},
+{"id":"k","type":"symbol","kind":"spring","x":60,"y":124,"w":152,"h":32,"text":""},
+{"id":"c","type":"symbol","kind":"damper","x":60,"y":198,"w":152,"h":42,"text":""},
+{"id":"m","type":"rect","x":212,"y":104,"w":122,"h":150,"text":"$m$"},
+{"id":"floor","type":"symbol","kind":"wall","x":40,"y":266,"w":330,"h":16,"text":""},
+{"id":"lk","type":"text","x":120,"y":92,"w":30,"h":26,"text":"$k$"},
+{"id":"lc","type":"text","x":120,"y":244,"w":30,"h":26,"text":"$c$"}],
+"edges":[{"id":"x","from":{"x":274,"y":76},"to":{"x":350,"y":76},"arrow":"end","label":"$x$"}],
+"uncertain":[]}

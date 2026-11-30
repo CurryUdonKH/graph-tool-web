@@ -93,7 +93,7 @@ export function bindSketchImport(onImport) {
     try {
       const doc = mode() === "tidy" ? tidy.doc : parsed.doc;
       const output = mode() === "tidy" && doc.circuitSketch ? { ...doc, circuitSketchClean: true } : doc;
-      await onImport(output, { original: parsed.doc, input: input.value }); dlg.close();
+      await onImport(output, { original: parsed.doc, input: input.value, warnings: [...parsed.warnings] }); dlg.close();
     }
     catch (e) { showError(`新しい図を作成できませんでした: ${e.message || "保存に失敗しました"}`); }
     finally { busy = false; $("sketch_cancel").disabled = false; if (parsed) confirm.disabled = !error.hidden || (parsed.warnings.length > 0 && !ack.checked); }

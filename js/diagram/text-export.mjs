@@ -2,6 +2,13 @@ const mermaidText = text => String(text).replace(/[&#"<>|\r\n`\\]/g, c => {
   if (c === "\r" || c === "\n") return " ";
   return `#${c.charCodeAt(0)};`;
 });
+import { SYMBOLS } from "./symbols.mjs";
+
+// フロー図の記号は、Mermaid の対応する形で書く(なければ四角)。
+const MERMAID_SHAPES = {
+  terminator: l => `(["${l}"])`, decision: l => `{"${l}"}`, io: l => `[/"${l}"/]`,
+  database: l => `[("${l}")]`, predefined: l => `[["${l}"]]`, ellipse: l => `(["${l}"])`,
+};
 export function mermaidSource(doc) {
   const items = doc.items;
   const shapes = items.filter(item => !["edge", "dot", "circuit-junction"].includes(item.type));
@@ -10,10 +17,12 @@ export function mermaidSource(doc) {
     && items.filter(item => item.type === "edge").every(edge => edge.arrow === "end" && nodes.has(edge.from.id) && nodes.has(edge.to.id));
   const lines = [states ? "stateDiagram-v2" : "flowchart LR"];
   for (const item of shapes) {
-    const label = mermaidText(item.text || item.name || item.kind?.toUpperCase() || item.type);
+    const typeName = item.type === "symbol" ? SYMBOLS[item.kind]?.name : item.kind?.toUpperCase();
+    const label = mermaidText(item.text || item.name || typeName || item.type);
     const id = `n${item.id}`;
+    const shape = MERMAID_SHAPES[item.type === "symbol" ? item.kind : item.type];
     if (states) lines.push(`  state "${label}" as ${id}`);
-    else lines.push(item.type === "ellipse" ? `  ${id}(["${label}"])` : `  ${id}["${label}"]`);
+    else lines.push(`  ${id}${shape ? shape(label) : `["${label}"]`}`);
   }
   // つながっていない端や接続点にも識別子を付け、配線のつながりを残す。
   const added = new Set();

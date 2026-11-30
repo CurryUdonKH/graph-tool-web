@@ -1,0 +1,15 @@
+{"version":1,"nodes":[
+{"id":"plus","type":"text","x":92,"y":104,"w":20,"h":22,"text":"+"},
+{"id":"minus","type":"text","x":146,"y":168,"w":20,"h":22,"text":"−"},
+{"id":"sum","type":"symbol","kind":"summing","x":118,"y":123,"w":46,"h":46,"text":""},
+{"id":"g","type":"rect","x":238,"y":104,"w":152,"h":84,"text":"$G(s)$"},
+{"id":"bp","type":"symbol","kind":"branch_point","x":502,"y":140,"w":12,"h":12,"text":""},
+{"id":"h","type":"rect","x":236,"y":262,"w":152,"h":80,"text":"$H(s)$"}],
+"edges":[
+{"id":"e1","from":{"x":24,"y":146},"to":{"node":"sum","side":"left"},"arrow":"end","label":"$R(s)$"},
+{"id":"e2","from":{"node":"sum","side":"right"},"to":{"node":"g","side":"left"},"arrow":"end","label":"$E(s)$"},
+{"id":"e3","from":{"node":"g","side":"right"},"to":{"node":"bp","side":"left"},"arrow":"none","label":""},
+{"id":"e4","from":{"node":"bp","side":"right"},"to":{"x":652,"y":147},"arrow":"end","label":"$Y(s)$"},
+{"id":"e5","from":{"node":"bp","side":"bottom"},"to":{"node":"h","side":"right"},"style":"elbow","points":[{"x":507,"y":303}],"arrow":"end","label":""},
+{"id":"e6","from":{"node":"h","side":"left"},"to":{"node":"sum","side":"bottom"},"style":"elbow","points":[{"x":142,"y":300}],"arrow":"end","label":""}],
+"uncertain":[]}

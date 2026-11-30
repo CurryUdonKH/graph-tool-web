@@ -1,0 +1,15 @@
+{"version":2,"components":[
+{"id":"E","type":"voltage_dc","x":120,"y":300,"rotation":90,"name":"$E$","value":""},
+{"id":"A","type":"ammeter","x":300,"y":160,"rotation":0,"name":"","value":""},
+{"id":"R","type":"resistor","x":480,"y":300,"rotation":90,"name":"$R$","value":""},
+{"id":"V","type":"voltmeter","x":640,"y":300,"rotation":90,"name":"","value":""}],
+"junctions":[{"id":"j1","x":480,"y":160},{"id":"j2","x":480,"y":440}],
+"wires":[
+{"id":"w1","from":{"component":"E","pin":"positive"},"to":{"component":"A","pin":"positive"},"points":[{"x":120,"y":160}]},
+{"id":"w2","from":{"component":"A","pin":"negative"},"to":{"junction":"j1"},"points":[]},
+{"id":"w3","from":{"junction":"j1"},"to":{"component":"R","pin":"a"},"points":[]},
+{"id":"w4","from":{"junction":"j1"},"to":{"component":"V","pin":"positive"},"points":[{"x":640,"y":160}]},
+{"id":"w5","from":{"component":"R","pin":"b"},"to":{"junction":"j2"},"points":[]},
+{"id":"w6","from":{"component":"V","pin":"negative"},"to":{"junction":"j2"},"points":[{"x":640,"y":440}]},
+{"id":"w7","from":{"junction":"j2"},"to":{"component":"E","pin":"negative"},"points":[{"x":120,"y":440}]}],
+"uncertain":[]}

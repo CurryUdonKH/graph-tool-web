@@ -302,3 +302,28 @@ svg#svg { display: block; user-select: none; }
 .palette-categories { flex: 0 1 auto; max-height: 24vh; overflow-y: auto; }
 .palette-group { grid-column: 1 / -1; min-width: 0; }
 .palette-group-title { margin: var(--space-2) 0 var(--space-1); padding: var(--space-1); color: var(--muted); font-size: var(--text-small); }
+
+/* 分類が 13 個あるので、短い名前を 3 列に並べる(正式な名前はボタンの title) */
+@media (min-width: 701px) {
+  .palette-categories { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+  .palette-categories button { min-height: 30px; padding: 0 2px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+/* AI 取り込みの注意事項(右欄の上に残す) */
+.sketch-notes-panel { flex: none; margin: var(--space-3) var(--space-3) 0; padding: var(--space-2) var(--space-3); background: var(--surface-soft); border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--text-small); }
+.sketch-notes-panel[hidden] { display: none; }
+.sketch-notes-panel summary { cursor: pointer; font-weight: 600; }
+.sketch-notes-panel ul { margin: var(--space-2) 0; padding-left: 18px; max-height: 30vh; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.5; }
+.sketch-notes-panel .btn { width: 100%; }
+/* 位置・大きさ・回転角の数値入力 */
+.num-fields .grid2 { margin-bottom: var(--space-2); }
+.num-fields label input { width: 100%; box-sizing: border-box; }
+.num-note { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--text-small); line-height: 1.5; }
+.num-fields label.ck { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.num-fields label.ck input { width: auto; margin: 0; }
+/* 右クリックメニュー:カーソルの所に出す(画面に固定) */
+.pop.ctx-menu { position: fixed; right: auto; top: 0; left: 0; min-width: 200px; z-index: 60; padding: 4px; }
+.pop.ctx-menu .item { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.pop.ctx-menu .item small { font-size: 11.5px; white-space: nowrap; }
+.shortcut-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.shortcut-table th, .shortcut-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.shortcut-table td:first-child { white-space: nowrap; }

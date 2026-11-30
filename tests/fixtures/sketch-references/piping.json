@@ -1,0 +1,13 @@
+{"version":1,"nodes":[
+{"id":"tank","type":"symbol","kind":"tank","x":60,"y":80,"w":100,"h":180,"text":"T-1","liquid":0.6},
+{"id":"pump","type":"symbol","kind":"pump","x":238,"y":232,"w":60,"h":60,"text":""},
+{"id":"valve","type":"symbol","kind":"valve","x":362,"y":228,"w":60,"h":50,"text":""},
+{"id":"hx","type":"symbol","kind":"heat_exchanger","x":500,"y":226,"w":70,"h":70,"text":""},
+{"id":"lp","type":"text","x":238,"y":300,"w":60,"h":22,"text":"P-1"},
+{"id":"lh","type":"text","x":500,"y":304,"w":70,"h":22,"text":"E-1"}],
+"edges":[
+{"id":"l1","from":{"node":"tank","side":"bottom"},"to":{"node":"pump","side":"left"},"style":"elbow","points":[{"x":110,"y":263}],"arrow":"none","label":""},
+{"id":"l2","from":{"node":"pump","side":"right"},"to":{"node":"valve","side":"left"},"arrow":"end","label":""},
+{"id":"l3","from":{"node":"valve","side":"right"},"to":{"node":"hx","side":"left"},"arrow":"end","label":""},
+{"id":"l4","from":{"node":"hx","side":"right"},"to":{"x":690,"y":262},"arrow":"end","label":"製品"}],
+"uncertain":[]}

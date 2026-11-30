@@ -1,3 +1,5 @@
+import { SYMBOLS, symbolOutline } from "./symbols.mjs";
+import { orthoRoute, endDir } from "./elbow-route.mjs";
 // 図の複製にグリッドを適用。接続された端は形状上の参照のまま保持する。
 export function gridSketch(source, constraints = null) {
   const cleanMode = constraints !== null;
@@ -6,11 +8,24 @@ export function gridSketch(source, constraints = null) {
   const nodes=doc.items.filter(i=>i.type!=='edge'), edges=doc.items.filter(i=>i.type==='edge');
   const originals=source.items.filter(i=>i.type!=='edge'), byId=new Map(nodes.map(n=>[n.id,n])), oldById=new Map(originals.map(n=>[n.id,n]));
   const round=x=>Math.round(x/g)*g, dim=x=>Math.max(g,round(x));
-  const overlap=(a,b)=>a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;
+  // グリッドの半分より浅い重なりは「接している」とみなす(手書きの読み取りでは数ピクセルずれるため)。
+  const tol=g/2, overlap=(a,b)=>a.x<b.x+b.w-tol && b.x<a.x+a.w-tol && a.y<b.y+b.h-tol && b.y<a.y+a.h-tol;
   const contains=(a,b)=>a.x<b.x && a.y<b.y && a.x+a.w>b.x+b.w && a.y+a.h>b.y+b.h;
-  const inside=(n,p)=>p.x>n.x && p.x<n.x+n.w && p.y>n.y && p.y<n.y+n.h;
+  // 輪郭の形を持つ記号(斜面の三角など)は、外枠の四角ではなく輪郭の内側かどうかで判断する。
+  const inPolygon=(p,pts)=>{ let r=false; for(let i=0,j=pts.length-1;i<pts.length;j=i++){ const a=pts[i],b=pts[j]; if((a.y>p.y)!==(b.y>p.y) && p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) r=!r; } return r; };
+  // 透明な記号(ガラス器具など)は、管の先を中へ差し込むのが普通なので、線の端が入っても問題にしない。
+  const inside=(n,p)=>{
+    if (n.type==='symbol' && n.fill==='none') return false;
+    const outline=n.type==='symbol' ? symbolOutline(n) : null;
+    return outline ? inPolygon(p,outline) : p.x>n.x+tol && p.x<n.x+n.w-tol && p.y>n.y+tol && p.y<n.y+n.h-tol;   // 縁から浅い所は縁の上とみなす
+  };
   const center=(n,axis)=>axis==='x'?n.x+n.w/2:n.y+n.h/2;
-  for (const n of nodes) { n.w=dim(n.w); n.h=dim(n.h); n.x=round(n.x); n.y=round(n.y); }
+  // 分岐点のような小さい記号は大きさを保ち、中心をグリッドの点に置く。
+  const fixed=n=>n.type==='symbol' && SYMBOLS[n.kind]?.fixedSize;
+  for (const n of nodes) {
+    if (fixed(n)) { const cx=round(n.x+n.w/2), cy=round(n.y+n.h/2); n.x=cx-n.w/2; n.y=cy-n.h/2; continue; }
+    n.w=dim(n.w); n.h=dim(n.h); n.x=round(n.x); n.y=round(n.y);
+  }
   // 元の包含関係は大きい箱から小さい箱への制約として記録する。
   const containment=[];
   for (const o of originals) if (o.type==='rect'||o.type==='note') for (const i of originals) if (o!==i && contains(o,i)) containment.push({outer:o.id,inner:i.id});
@@ -46,10 +61,16 @@ export function gridSketch(source, constraints = null) {
     if (!p || !c) throw new Error('入れ子の図形が見つかりません。');
     c.x=p.x+(p.w-c.w)/2; c.y=p.y+(p.h-c.h)/2;
   }
-  for (const n of nodes) if (n.x<0 || n.y<0 || [n.x,n.y,n.w,n.h].some(v=>!Number.isFinite(v) || Math.abs(v/g-Math.round(v/g))>1e-7)) throw new Error('グリッド上で入れ子を保てません。図形の余白を広げてください。');
+  for (const n of nodes) if (!fixed(n) && (n.x<0 || n.y<0 || [n.x,n.y,n.w,n.h].some(v=>!Number.isFinite(v) || Math.abs(v/g-Math.round(v/g))>1e-7))) throw new Error('グリッド上で入れ子を保てません。図形の余白を広げてください。');
   // 他の図形との重なりや包含が丸めで変化する場合は、黙って作成しない。
   for (let i=0;i<nodes.length;i++) for (let j=i+1;j<nodes.length;j++) {
     const a=nodes[i],b=nodes[j],oa=oldById.get(a.id),ob=oldById.get(b.id);
+    // 記号の横に置いた名前などの文字は外枠が大まかなので、四角・注釈の中に入っているかだけを保つ。
+    if (a.type==='text' || b.type==='text') {
+      const box=n=>n.type==='rect'||n.type==='note';
+      if ((box(a) && contains(oa,ob)!==contains(a,b)) || (box(b) && contains(ob,oa)!==contains(b,a))) throw new Error('グリッドに揃えると図形の重なり・入れ子が変わります。図形の間隔を広げてください。');
+      continue;
+    }
     if (overlap(oa,ob)!==overlap(a,b) || contains(oa,ob)!==contains(a,b) || contains(ob,oa)!==contains(b,a)) throw new Error('グリッドに揃えると図形の重なり・入れ子が変わります。図形の間隔を広げてください。');
   }
   const anchor=end=>{
@@ -81,6 +102,8 @@ export function gridSketch(source, constraints = null) {
         try { const y=(a.y+b.y)/2,from=adjustY(e.from,y),to=adjustY(e.to,y); e.from=from;e.to=to; } catch { /* 接続できない場合は元の参照を保持 */ }
       }
     }
+    // 直角線の曲がり角もグリッドに乗せ、縦横の線にそろえ直す。
+    if(e.style==='elbow' && e.points) { e.points=orthoRoute(anchor(e.from),e.points.map(p=>({x:round(p.x),y:round(p.y)})),anchor(e.to),endDir(e.from),endDir(e.to)); continue; }
     if(e.style!=='curve' || !e.c1 || !e.c2) continue;
     let a=anchor(e.from),b=anchor(e.to);
     const c1={x:a.x+e.c1.dx,y:a.y+e.c1.dy},c2={x:b.x+e.c2.dx,y:b.y+e.c2.dy};

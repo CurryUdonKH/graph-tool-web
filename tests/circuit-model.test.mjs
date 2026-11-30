@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { circuitPins, analyzeCircuit, splitCircuitPoints } from '../js/diagram/circuit-model.mjs';
+import { circuitPins, circuitPrimitives, analyzeCircuit, splitCircuitPoints } from '../js/diagram/circuit-model.mjs';
 
 const component = (id, type, x, y, rotation = 0) => ({ id, type, x, y, rotation });
 const pin = (component, pin) => ({ component, pin });
@@ -184,7 +184,7 @@ test('ダイオードの取込でアノードとカソードへの接続を維�
   assert.deepEqual(doc.items[2].from, { id: 1, pin: 'cathode' });
   const wrongPin = structuredClone(input); wrongPin.wires[0].from.pin = 'positive';
   assert.throws(() => parseSketch(JSON.stringify(wrongPin)));
-  for (const type of ['led', 'zener']) { const bad = structuredClone(input); bad.components[0].type = type; assert.throws(() => parseSketch(JSON.stringify(bad))); }
+  for (const type of ['speaker', 'transformer']) { const bad = structuredClone(input); bad.components[0].type = type; assert.throws(() => parseSketch(JSON.stringify(bad))); }
   assert.match(SKETCH_PROMPT, /anode（三角形側）と cathode（線側）/);
 });
 
@@ -367,4 +367,28 @@ test('可変抵抗と白丸の指定を回路取込で保持し、3端子には�
   assert.throws(() => parseSketch(JSON.stringify(bad)));
   assert.match(SKETCH_PROMPT, /terminalEnds/);
   assert.match(SKETCH_PROMPT, /3端子のポテンショメータは未対応/);
+});
+
+test("計器・LED・トランジスタの端子と記号", () => {
+  for (const type of ["led", "lamp", "motor", "voltmeter", "ammeter", "galvanometer", "fuse"]) {
+    const pins = Object.values(circuitPins({ type, x: 0, y: 0, rotation: 90 }));
+    assert.deepEqual(pins.map(p => [Math.round(p.x), Math.round(p.y)]), [[0, -60], [0, 60]], type);
+    assert.ok(circuitPrimitives({ type, x: 0, y: 0, rotation: 0 }).length >= 4, type);
+  }
+  const npn = circuitPins({ type: "npn", x: 0, y: 0 }), pnp = circuitPins({ type: "pnp", x: 0, y: 0 });
+  assert.deepEqual([npn.base, npn.collector, npn.emitter], [{ x: -60, y: 0 }, { x: 20, y: -60 }, { x: 20, y: 60 }]);
+  assert.deepEqual([pnp.emitter, pnp.collector], [{ x: 20, y: -60 }, { x: 20, y: 60 }]);
+  const labels = circuitPrimitives({ type: "npn", x: 0, y: 0 }).filter(p => p.k === "text").map(p => p.s);
+  assert.deepEqual(labels, ["B", "C", "E"]);
+  assert.equal(circuitPrimitives({ type: "pnp", x: 0, y: 0, pinLabels: false }).filter(p => p.k === "text").length, 0);
+});
+
+test("ツェナー・フォトダイオード・太陽電池・アンテナの端子", () => {
+  for (const type of ["zener", "photodiode", "solar_cell"]) {
+    const pins = Object.values(circuitPins({ type, x: 0, y: 0 }));
+    assert.deepEqual(pins, [{ x: -60, y: 0 }, { x: 60, y: 0 }], type);
+  }
+  const turned = circuitPins({ type: "antenna", x: 0, y: 0, rotation: 180 }).terminal;
+  assert.deepEqual([Math.abs(turned.x), turned.y], [0, -40]);   // 下にあった端子が上に来る
+  for (const type of ["zener", "photodiode", "solar_cell", "antenna"]) assert.ok(circuitPrimitives({ type, x: 0, y: 0 }).length >= 2, type);
 });

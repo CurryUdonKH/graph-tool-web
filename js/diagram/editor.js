@@ -1,18 +1,20 @@
 import { aliases, categories, circuitSections, matchesTool } from "./catalog.mjs";
 import { arrange, loadDagre } from "./auto-layout.mjs";
+import { SYMBOLS, symbolsIn, symbolDefaults, symbolPrims, symbolOutline, rotateSymbol, hasLiquid, takesText, canFlip } from "./symbols.mjs";
 import { logicNetwork, stepLogic } from "./simulation.mjs";
 import { worldPoint, zoomView, panView, fitView } from "./viewport.mjs";
 import { attachCircuitEnds, circuitEditHandles } from "./circuit-edit.mjs";
 import { cleanupCircuitJunctions } from "./circuit-cleanup.mjs";
 import { pointPrimitives, resizePoint } from "./coordinate-point.mjs";
 import { paintOrder, reorderedItems } from "./stacking.mjs";
+import { KEYS, MOD, withKey, shortcutListHTML } from "./shortcuts.mjs";
 import { imagePrimitive, resizeImage, readPlacedImage } from "./placed-image.mjs";
 import { toast, esc, dialog } from "../ui.js";
-import { snapToGuides } from "./snap.mjs";
+import { alignedMove } from "./snap.mjs";
 import { isWire, migrateWireTypes } from "./wiretypes.mjs";
-import { remapStyles } from "./textstyles.mjs";
+import { remapStyles, scaleTextSizes } from "./textstyles.mjs";
 import { hasTerminal, terminalMode, splitTerminalMode, terminalPrimitives } from "./terminal-marks.mjs";
-import { circuitPins, circuitPrimitives, circuitRouteConflict, circuitPathCrossesBody, circuitRouteCandidates, splitCircuitPoints, CIRCUIT_TYPES, CIRCUIT_PIN_NUMBERS } from "./circuit-model.mjs";
+import { circuitPins, circuitBox, circuitPrimitives, circuitRouteConflict, circuitPathCrossesBody, circuitRouteCandidates, splitCircuitPoints, CIRCUIT_TYPES, CIRCUIT_PIN_NUMBERS } from "./circuit-model.mjs";
 import { circuitDoubleClick } from "./circuit-interaction.mjs";
 // 図の作成エディタ(ブラウザ版)
 // 楕円・四角・注釈・文字と、直線/曲線/直角の矢印、論理ゲート・配線・接続点をマウスで置く。
@@ -36,6 +38,7 @@ const TOOLS = [
   ["circuit", "回路部品", "", "クリックで部品を置きます。"],
   ["circuit-junction", "接続点", "", "配線の分岐点を置きます。"],
   ["circuit-wire", "回路配線", "", "端子・接続点・配線途中・空白から引き、端子や配線途中をクリックしてつなぎます。交差は接続されません。"],
+  ["symbol", "", "", "クリックで記号を置く(ドラッグで大きさを決める)。右の欄で 90 度ずつ回せます。"],
   ["gate", "", "G", "クリックで論理ゲートを置く。入力は左の辺、出力は右の辺につなぎます(線の端がグリッドの点に合います)。"],
   ["straight", "→ 直線", "L", "図形から図形へドラッグ。同じ図形の上で離すと自分に戻る矢印(ループ)になります。"],
   ["curve", "⤻ 曲線", "C", "図形から図形へドラッグ。選ぶと出る真ん中の ● で全体のふくらみ、◇ でその側の曲がり方を変えられます(両端は動きません)。両端の ○ は図形から離して置くこともできます。同じ図形の上で離すと、自分に戻る矢印になります。"],
@@ -53,6 +56,7 @@ const DEF = {
   circuit: { w: 120, h: 80, text: "", fontSize: 16, lw: 1.5, fill: "none" },
   "circuit-junction": { w: 10, h: 10, text: "", fontSize: 16, lw: 1.5, fill: "#000000" },
   gate:    { w: 120, h: 80, text: "", fontSize: 16, lw: 1.5, fill: "#ffffff" },
+  symbol:  { w: 120, h: 80, text: "", fontSize: 20, lw: 1.5, fill: "#ffffff" },   // 実際の値は symbols.mjs の記号ごと
   dot:     { w: 10, h: 10, text: "", fontSize: 12, lw: 1, fill: "#000000" },
 };
 const W = 1600, H = 1000;
@@ -137,9 +141,10 @@ const snapV = v => S.doc.snap ? Math.round(v / S.doc.grid) * S.doc.grid : Math.r
 const snapP = p => ({ x: snapV(p.x), y: snapV(p.y) });
 
 // 台形・多角形の頂点(図形の枠いっぱいに広げる)
-const isPoly = s => s.type === "trap" || s.type === "poly";
+const isPoly = s => s.type === "trap" || s.type === "poly" || (s.type === "symbol" && !!SYMBOLS[s.kind]?.outline);
 function shapePoly(s) {
   const { x, y, w, h } = s;
+  if (s.type === "symbol") return symbolOutline(s);
   if (s.type === "trap") {
     const k = Math.min(0.45, Math.max(0, s.inset ?? 0.2)), dx = w * k, dy = h * k;
     switch (s.trapDir) {
@@ -447,7 +452,7 @@ const headPrim = (e, tip, from) => ({ k: "path", cmds: headCmds(tip, from, e.lw,
 // ------------------------------------------------------------------ 論理ゲートの形
 // 右向き。入力は左の辺(2 入力なら高さの 1/4 と 3/4、1 入力なら真ん中)、出力は右の辺の真ん中。
 const circuitCenter = s => ctr(s);
-const CIRCUIT_NAMES = { opamp: "オペアンプ／コンパレータ", optocoupler: "フォトカプラ", resistor_zigzag: "抵抗（ギザギザ）", voltage_triangle: "三角波源", battery: "電池", switch: "スイッチ", nmos: "MOSFET（Nチャネル）", pmos: "MOSFET（Pチャネル）", resistor: "抵抗", variable_resistor: "可変抵抗（2端子）", capacitor: "コンデンサ", inductor: "コイル", diode: "ダイオード", current_source: "電流源", voltage_dc: "直流電源", voltage_ac: "交流電源", ground: "接地", voltage: "従来の電圧源" };
+const CIRCUIT_NAMES = { opamp: "オペアンプ／コンパレータ", optocoupler: "フォトカプラ", resistor_zigzag: "抵抗（ギザギザ）", voltage_triangle: "三角波源", battery: "電池", switch: "スイッチ", nmos: "MOSFET（Nチャネル）", pmos: "MOSFET（Pチャネル）", resistor: "抵抗", variable_resistor: "可変抵抗（2端子）", capacitor: "コンデンサ", inductor: "コイル", diode: "ダイオード", current_source: "電流源", voltage_dc: "直流電源", voltage_ac: "交流電源", ground: "接地", voltage: "従来の電圧源", led: "LED（発光ダイオード）", npn: "トランジスタ（NPN）", pnp: "トランジスタ（PNP）", voltmeter: "電圧計", ammeter: "電流計", galvanometer: "検流計", lamp: "電球", motor: "モーター", fuse: "ヒューズ", zener: "ツェナーダイオード", photodiode: "フォトダイオード", solar_cell: "太陽電池", antenna: "アンテナ" };
 const GATE_NAMES = { and: "AND", or: "OR", not: "NOT", nand: "NAND", nor: "NOR", xor: "XOR", xnor: "XNOR", buf: "バッファ", dff: "D-FF" };
 // D フリップフロップの端子(図形の左上からの割合):左 d・clock、右 q、上 set、下 reset
 // 高さを 3 等分した所に d・q と clock を置く(標準 80×120 = グリッド 4×6 マスで、端子がすべてグリッドに乗る)
@@ -594,6 +599,7 @@ function buildPrims() {
     else if (s.type === "gate") out.push(...gatePrims(s));
     else if (s.type === "circuit") out.push(...circuitPrimitives({ ...s, type: s.kind, ...circuitCenter(s) }));
     else if (s.type === "circuit-junction") out.push({ k: "ellipse", cx: c.x, cy: c.y, rx: 4, ry: 4, lw: s.lw, fill: "#000000" });
+    else if (s.type === "symbol") out.push(...symbolPrims(s));
     else if (isPoly(s)) out.push({ k: "path", cmds: [...shapePoly(s).map((q, i) => [i ? "L" : "M", q.x, q.y]), ["Z"]], ...base });
     else if (s.type !== "text") out.push({ k: "rect", x: s.x, y: s.y, w: s.w, h: s.h, ...base });
     if (s.text) {
@@ -702,7 +708,8 @@ function drawOverlay() {
     el("rect", { x: u.x, y: u.y, width: u.w, height: u.h, fill: "none", stroke: "#eda100", "stroke-width": px(2), "stroke-dasharray": `${px(6)} ${px(4)}` });
     el("rect", { x: u.x + u.w - px(7), y: u.y + u.h - px(7), width: px(14), height: px(14), fill: "#fff", stroke: "#eda100", "stroke-width": px(2) });
   }
-  for (const g of S.guides) el("line", { ...g, stroke: "#e34948", "stroke-width": px(1), "stroke-dasharray": `${px(4)} ${px(3)}` });
+  // 整列ガイド:選択枠(青い破線)と見分けやすい赤い細い実線。画面だけに描き、図のデータには入れない
+  for (const g of S.guides) el("line", { ...g, stroke: "#e34948", "stroke-width": px(1), "pointer-events": "none", class: "align-guide" });
   const sim = S.simulation;
   if (sim?.mode === "state") {
     const state = get(sim.current);
@@ -1045,7 +1052,7 @@ function circuitGeometryValid() {
     const w = wires[i];
     if (!w.points || w.points.some((p, n) => n && (!aligned(p, w.points[n - 1]) || dist(p, w.points[n - 1]) < 0.5))) return false;
     if (circuitRouteConflict(w.points, w.ends, wires.filter((_, n) => n !== i), nodes)) return false;
-    if (parts.some(part => circuitPathCrossesBody(w.points, part))) return false;
+    if (parts.some(part => !part.tilt && circuitPathCrossesBody(w.points, part))) return false;
   }
   return true;
 }
@@ -1632,16 +1639,14 @@ function dragMoveInner(d, p) {
       let tx = snapV(s0.x + dx), ty = snapV(s0.y + dy);
       if (s0.type === "dot" || s0.type === "circuit-junction" || s0.type === "point") { tx = snapV(s0.x + dx + s0.w / 2) - s0.w / 2; ty = snapV(s0.y + dy + s0.h / 2) - s0.h / 2; }
       if (s0.type === "gate") { const off = gatePinOffset(s0); ty = snapV(s0.y + dy + off) - off; }
-      // 縁への吸着はグリッドと独立。近い縁や中心があれば優先する。
-      if (S.doc.snapEdge) {
-        const result = snapToGuides({ x: s0.x + dx, y: s0.y + dy }, { x: tx, y: ty }, s0,
-          shapes().filter(s => !sel.has(s.id) && !hiddenDot(s)), px(7));
-        tx = result.x; ty = result.y;
-        if (result.guideX != null) S.guides.push({ x1: result.guideX, y1: S.view.y, x2: result.guideX, y2: S.view.y + S.vh });
-        if (result.guideY != null) S.guides.push({ x1: S.view.x, y1: result.guideY, x2: S.view.x + S.vw, y2: result.guideY });
-      }
-      dx = tx - s0.x; dy = ty - s0.y;
-    } else { dx = snapV(dx); dy = snapV(dy); }
+      // 縁・中心への整列はグリッドより優先する。選んだもの全体の外枠で判定し、同じ移動量を全員に使う。
+      const box = d.box || (d.box = unionBox(selShapes));
+      if (S.doc.snapEdge && !d.others) d.others = guideTargets(sel);
+      const m = alignedMove(box, s0, { dx: dx0, dy: dy0 }, { dx: tx - s0.x, dy: ty - s0.y }, d.others || [], px(6), S.doc.snapEdge);
+      dx = m.dx; dy = m.dy;
+      if (m.guideX != null) S.guides.push({ x1: m.guideX, y1: S.view.y, x2: m.guideX, y2: S.view.y + S.vh });
+      if (m.guideY != null) S.guides.push({ x1: S.view.x, y1: m.guideY, x2: S.view.x + S.vw, y2: m.guideY });
+    } else { dx = Math.round(snapV(dx)); dy = Math.round(snapV(dy)); }
     translateSelection(orig, sel, dx, dy);
   } else if (d.kind === "handle") {
     const h = d.h, it = h.item;
@@ -1738,7 +1743,7 @@ function dropEndpoint(d, p) {
 
 // ------------------------------------------------------------------ 作る
 function createShape(a, b) {
-  const t = S.tool, def = DEF[t], box = boxOf(a, b);
+  const t = S.tool, def = t === "symbol" ? symbolDefaults(S.symbolKind || "terminator") : DEF[t], box = boxOf(a, b);
   const under = t === "circuit-junction" ? shapes().find(o => o.type === "circuit-junction" && dist(ctr(o), snapP(a)) < 1) : t === "dot" ? shapes().find(o => o.type === "dot" && dist(ctr(o), snapP(a)) < 1)   // 線の上にも置ける
     : box.w < 15 && box.h < 15 ? (shapeAt(S.mouse) || hitTest(S.mouse)?.item) : null;
   if (under) { S.sel = [under.id]; render(); return; }   // 既にある図形の上をクリックしたら選ぶだけ
@@ -1781,6 +1786,7 @@ function createShape(a, b) {
   }
   const s = { id: S.doc.nextId++, type: t, ...def };
   if (t === "gate") { s.kind = S.gateKind || "and"; if (s.kind === "dff") s.dffv = 2; }
+  if (t === "symbol") { s.kind = S.symbolKind || "terminator"; s.rotation = 0; }
   const fit = v => S.doc.snap ? Math.max(S.doc.grid, Math.round(v / S.doc.grid) * S.doc.grid) : v;
   if (t === "circuit") {
     s.kind = S.circuitKind || "resistor"; s.rotation = 0; s.name = ""; s.value = "";
@@ -1793,12 +1799,15 @@ function createShape(a, b) {
     s.x = a.x - s.w / 2; s.y = a.y - s.h / 2;
     fitGate(s);
   }
+  else if (t === "symbol" && !(box.w >= 15 && box.h >= 15)) {   // 細い記号もそのままの大きさで、中心をグリッドに合わせる
+    const c = snapP(a); s.x = c.x - s.w / 2; s.y = c.y - s.h / 2;
+  }
   else if (box.w >= 15 && box.h >= 15) Object.assign(s, box);
   else { s.w = fit(def.w); s.h = fit(def.h); s.x = snapV(a.x - s.w / 2); s.y = snapV(a.y - s.h / 2); }
   S.doc.items.push(s);
   S.sel = [s.id]; setTool("select");
   commit();
-  if (!["gate", "dot", "point", "circuit", "circuit-junction"].includes(t)) openEditor(s);
+  if (!["gate", "dot", "point", "circuit", "circuit-junction"].includes(t) && (t !== "symbol" || takesText(s.kind))) openEditor(s);
 }
 function createEdge(from, to, start, p) {
   if (dist(start, p) < px(10)) { if (S.splitPending) restoreCommitted(); render(); return; }   // クリックしただけ(分岐も取り消す)
@@ -2166,7 +2175,7 @@ function gateIcon(kind) {   // 実際の形(gatePrims)を小さく描いたア�
     : `<path d="${dStr(p.cmds)}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>`).join("");
   return svgIcon(body, "0 0 60 40");
 }
-const TOOL_LABEL = { point: "黒点", circuit: "回路部品", "circuit-junction": "接続点", "circuit-wire": "回路配線", select: "選択", ellipse: "楕円", rect: "四角", trap: "台形", poly: "多角形", note: "注釈", text: "文字", straight: "直線", curve: "曲線", elbow: "直角線", dot: "接続点", wire: "配線" };
+const TOOL_LABEL = { symbol: "記号", point: "黒点", circuit: "回路部品", "circuit-junction": "接続点", "circuit-wire": "回路配線", select: "選択", ellipse: "楕円", rect: "四角", trap: "台形", poly: "多角形", note: "注釈", text: "文字", straight: "直線", curve: "曲線", elbow: "直角線", dot: "接続点", wire: "配線" };
 let toolCategory = "shape";
 function filterPalette() {
   const query = $("tool_search").value.trim();
@@ -2200,10 +2209,25 @@ function setToolCategory(category) {
 function partIcon(kind) {
   const spec = CIRCUIT_TYPES[kind];
   const prims = circuitPrimitives({ type: kind, x: spec.width / 2, y: spec.height / 2, rotation: 0, pinLabels: false });
-  const body = prims.filter(p => p.k !== "text").map(p => p.k === "ellipse"
+  // 計器・モーターの丸の中の文字(V・A・G・M)は、アイコンでも見分けの決め手なので描く。
+  const letters = prims.filter(p => p.k === "text").map(p => `<text x="${p.x}" y="${p.y}" font-size="${p.size * 1.5}" font-weight="700" font-family="sans-serif" text-anchor="middle" dominant-baseline="central" fill="currentColor">${esc(p.s)}</text>`).join("");
+  const body = letters + prims.filter(p => p.k !== "text").map(p => p.k === "ellipse"
     ? `<ellipse cx="${p.cx}" cy="${p.cy}" rx="${p.rx}" ry="${p.ry}" fill="none" stroke="currentColor" stroke-width="5"/>`
     : `<path d="${dStr(p.cmds)}" fill="none" stroke="currentColor" stroke-width="5"/>`).join("");
   return svgIcon(body, `0 0 ${spec.width} ${spec.height}`);
+}
+function symbolIcon(kind) {   // 実際の形(symbolPrims)を小さく描いたアイコン
+  const spec = SYMBOLS[kind], size = Math.max(spec.w, spec.h), pad = size * 0.06;
+  const prims = symbolPrims({ type: "symbol", kind, x: pad, y: pad, w: spec.w, h: spec.h, lw: size / 22, fill: "none", liquid: spec.liquid });
+  const sw = (size / 22).toFixed(2);
+  const body = prims.filter(p => p.k !== "text").map(p => {
+    const solid = p.fill && p.fill !== "#ffffff" && p.stroke !== "none";
+    const fill = p.stroke === "none" ? `fill="currentColor" fill-opacity=".22"` : solid ? `fill="currentColor"` : `fill="none"`;
+    const stroke = p.stroke === "none" ? `stroke="none"` : `stroke="currentColor" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"`;
+    return p.k === "ellipse" ? `<ellipse cx="${p.cx}" cy="${p.cy}" rx="${p.rx}" ry="${p.ry}" ${fill} ${stroke}/>`
+      : `<path d="${dStr(p.cmds)}" ${fill} ${stroke}/>`;
+  }).join("");
+  return svgIcon(body, `0 0 ${spec.w + 2 * pad} ${spec.h + 2 * pad}`);
 }
 function buildToolbar() {
   const toolbar = $("tool_categories"), quick = $("tool_quick"), palette = $("palette");
@@ -2213,12 +2237,13 @@ function buildToolbar() {
     button.dataset.tool = tool;
     if (kind) button.dataset[tool] = kind;
     const t = TOOLS.find(entry => entry[0] === tool);
-    button.title = kind ? `${label}（クリックして画面に置く）` : `${label}${t[2] ? `（${t[2]} キー）` : ""}\n${t[3]}`;
+    button.title = kind ? `${label}（クリックして画面に置く）` : `${withKey(label, t[2])}\n${t[3]}`;
     button.innerHTML = icon + `<span>${esc(label)}</span>`;
     button.dataset.search = [label, kind, aliases[kind || tool]].filter(Boolean).join(" ");
     button.onclick = () => {
       if (tool === "gate") S.gateKind = kind;
       if (tool === "circuit") S.circuitKind = kind;
+      if (tool === "symbol") S.symbolKind = kind;
       if (tool === "circuit-wire") { S.circuitError = ""; circuitCompleted = null; lastDown = null; }
       $("tool_search").value = "";
       setTool(tool);
@@ -2231,7 +2256,8 @@ function buildToolbar() {
   for (const category of categories) {
     const tab = document.createElement("button");
     tab.type = "button";
-    tab.textContent = category.label;
+    tab.textContent = category.short || category.label;
+    tab.title = category.label;
     tab.dataset.category = category.id;
     tab.onclick = () => { setTool("select"); setToolCategory(category.id); };
     toolbar.appendChild(tab);
@@ -2262,6 +2288,10 @@ function buildToolbar() {
         detail.append(summary, parts);
         group.appendChild(detail);
       }
+    } else if (category.symbols) {
+      const parts = grid();
+      for (const kind of symbolsIn(category.id)) parts.appendChild(btn("symbol", SYMBOLS[kind].name, symbolIcon(kind), kind));
+      group.appendChild(parts);
     } else {
       const parts = grid();
       for (const tool of category.tools) if (tool !== category.quick) parts.appendChild(basic(tool));
@@ -2286,6 +2316,88 @@ function buildToolbar() {
   $("b_undo").onclick = undo; $("b_redo").onclick = redo;
   $("b_dup").onclick = duplicateSelection;
   $("b_del").onclick = delSel;
+  // ツールチップはショートカットの表記と同じ所から作る(「？ → ショートカット一覧」と食い違わないように)
+  $("b_undo").title = withKey("元に戻す", KEYS.undo); $("b_redo").title = withKey("やり直す", KEYS.redo);
+  $("b_dup").title = withKey("複製", KEYS.duplicate); $("b_del").title = withKey("削除", KEYS.del);
+  $("z_out").title = withKey("縮小", KEYS.zoomOut); $("z_reset").title = withKey("100% に戻す", KEYS.zoomReset); $("z_in").title = withKey("拡大", KEYS.zoomIn);
+  if ($("m_keys")) $("m_keys").onclick = () => {
+    $("p_more").classList.remove("open");
+    const tools = TOOLS.filter(t => t[2]).map(t => [t[2], t[0] === "gate" ? "論理ゲート" : TOOL_LABEL[t[0]]]);
+    dialog("ショートカット一覧", shortcutListHTML(tools));
+  };
+  bindContextMenu();
+}
+
+// ------------------------------------------------------------------ 右クリックメニュー
+// どの項目も、ツールバーや右の欄のボタンと同じ処理を呼ぶ(戻す履歴は 1 回の操作で 1 件)
+const canRotate = it => it && (it.type === "circuit" || it.type === "symbol");
+function rotateOne() {
+  const it = get(S.sel[0]);
+  if (S.sel.length !== 1 || !canRotate(it)) return;
+  if (it.type === "circuit") setCircuitShape(it, { rotation: ((it.rotation || 0) + 90) % 360 });
+  else rotateSymbol(it);
+  commit();
+}
+function closeContextMenu() {
+  const m = $("ctx_menu");
+  if (m && m.classList.contains("open")) { m.classList.remove("open"); m.innerHTML = ""; }
+}
+function openContextMenu(ev, entries) {
+  const m = $("ctx_menu");
+  m.innerHTML = entries.map((e, n) => e === "-" ? '<div class="sepline"></div>'
+    : `<button type="button" class="item" role="menuitem" data-ctx="${n}" ${e.disabled ? "disabled" : ""} ${e.tip ? `title="${esc(e.tip)}"` : ""}><span>${e.check != null ? (e.check ? "✓ " : "　 ") : ""}${esc(e.label)}</span>${e.key ? `<small>${esc(e.key)}</small>` : ""}</button>`).join("");
+  m.querySelectorAll("[data-ctx]").forEach(b => b.onclick = () => { const e = entries[+b.dataset.ctx]; closeContextMenu(); e.run(); });
+  m.classList.add("open");
+  // カーソルの所に出す。画面の右端・下端では、はみ出さないよう内側へずらす
+  const pad = 6, w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(pad, Math.min(ev.clientX, innerWidth - w - pad)) + "px";
+  m.style.top = Math.max(pad, Math.min(ev.clientY, innerHeight - h - pad)) + "px";
+  m.querySelector(".item:not(:disabled)")?.focus({ preventScroll: true });
+}
+function bindContextMenu() {
+  if (!$("ctx_menu")) return;
+  svg.addEventListener("contextmenu", ev => {
+    ev.preventDefault();                       // ブラウザのメニューは出さない
+    closeContextMenu();
+    // Mac の Ctrl+クリックは、ふつうのクリック(つかむ操作)のすぐあとにこの合図が来る。まだ動かしていなければ、つかむ操作は取り消す
+    if (S.drag && S.tool === "select" && (S.drag.kind === "box" || S.drag.moved === false)) { S.drag = null; S.guides = []; }
+    if (S.simulation || S.drag || S.underEdit) return;
+    closeEditor(true);
+    if (S.tool !== "select") setTool("select");
+    const hit = hitTest(ptOf(ev));
+    if (hit) {
+      if (!S.sel.includes(hit.item.id)) { S.sel = [hit.item.id]; render(); }
+      const one = S.sel.length === 1, it = get(S.sel[0]);
+      openContextMenu(ev, [
+        { label: "複製", key: KEYS.duplicate, run: duplicateSelection },
+        ...(one ? [{ label: "90度回転", disabled: !canRotate(it), tip: canRotate(it) ? "" : "回転できるのは回路部品と記号です", run: rotateOne }] : []),
+        { label: "削除", key: KEYS.del, run: delSel },
+        "-",
+        { label: "最前面へ", key: KEYS.front, run: () => restack("front") },
+        { label: "最背面へ", key: KEYS.back, run: () => restack("back") },
+      ]);
+    } else {
+      openContextMenu(ev, [
+        { label: "貼り付け", key: KEYS.paste, disabled: !S.clip, tip: S.clip ? "" : "先に図形をコピーしてください", run: paste },
+        { label: "全体表示", run: () => zoomFit() },
+        { label: "グリッド表示", check: !!S.doc.showGrid, run: () => { S.doc.showGrid = !S.doc.showGrid; commit(); } },
+      ]);
+    }
+  });
+  // メニューの外をクリック・Esc・画面のスクロールや大きさの変更で閉じる
+  document.addEventListener("mousedown", ev => { if (!ev.target.closest("#ctx_menu")) closeContextMenu(); }, true);
+  document.addEventListener("keydown", ev => {
+    if (!$("ctx_menu").classList.contains("open")) return;
+    if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeContextMenu(); }
+    else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault(); ev.stopPropagation();
+      const list = [...$("ctx_menu").querySelectorAll(".item:not(:disabled)")], n = list.indexOf(document.activeElement);
+      list[(n + (ev.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
+    }
+  }, true);
+  addEventListener("resize", closeContextMenu);
+  addEventListener("blur", closeContextMenu);
+  wrap.addEventListener("wheel", closeContextMenu, { passive: true });
 }
 
 // ------------------------------------------------------------------ 右の設定欄
@@ -2315,7 +2427,7 @@ const seg = (key, opts, cur) => `<div class="seg" data-key="${key}">` + opts.map
   `<button data-v="${v}" class="${String(v) === String(cur) ? "on" : ""}" title="${tip || ""}">${label}</button>`).join("") + `</div>`;
 const sicon = n => `<svg viewBox="0 0 24 16">${SIDE_ICON[n]}</svg>`;
 const aicon = n => `<svg viewBox="0 0 24 24">${ALIGN_ICON[n]}</svg>`;
-const KIND_NAME = { point: "黒点", image: "画像", circuit: "回路部品", "circuit-junction": "回路の接続点", ellipse: "楕円", rect: "四角", trap: "台形", poly: "多角形", note: "注釈", text: "文字", gate: "論理ゲート", dot: "接続点", edge: "矢印・線" };
+const KIND_NAME = { symbol: "記号", point: "黒点", image: "画像", circuit: "回路部品", "circuit-junction": "回路の接続点", ellipse: "楕円", rect: "四角", trap: "台形", poly: "多角形", note: "注釈", text: "文字", gate: "論理ゲート", dot: "接続点", edge: "矢印・線" };
 
 function underlayHTML() {
   const u = S.doc.underlay;
@@ -2348,10 +2460,26 @@ function pointsHTML(items) {
     <div class="sec"><h4>重なりの順番</h4><div class="grid2"><button class="btn" data-stack="front">最前面へ</button><button class="btn" data-stack="back">最背面へ</button></div></div>
     <div class="sec"><button class="btn wide" id="p_snap">グリッドに合わせる</button><button class="btn wide danger" id="p_delete">削除</button></div>`;
 }
+// 何も選んでいないときの「図全体の文字の大きさ」(比をそのままに何倍かにする)
+const hasText = it => (it.text || it.label || it.name || it.value) && typeof it.fontSize === "number";
+function allTextHTML() {
+  if (!S.doc.items.some(hasText)) return "";
+  return `<div class="sec all-text"><h4>図全体の文字の大きさ</h4>
+    <div class="grid2"><button class="btn" id="all_fs_down" title="すべての文字を 0.9 倍にする">小さく ×0.9</button><button class="btn" id="all_fs_up" title="すべての文字を 1.1 倍にする">大きく ×1.1</button></div>
+    <div class="row" style="margin-top:6px"><label>倍率<input id="all_fs_rate" type="number" min="0.1" max="10" step="0.05" value="1.5"></label><button class="btn" id="all_fs_apply">まとめて変える</button></div>
+    <p>文字どうしの大きさの比はそのままです。</p></div>`;
+}
+function scaleAllText(factor) {
+  if (!(factor > 0) || factor === 1) return;
+  const { changed, clamped } = scaleTextSizes(S.doc.items, factor);
+  if (!changed && !clamped) { toast("文字の大きさは変わりませんでした"); return; }
+  commit();
+  if (clamped) toast("一部の文字は大きさの上限(96)か下限(6)で止まりました");
+}
 function sideHTML(items) {
   if (items.length && items.every(i => i.type === "point")) return pointsHTML(items);
   if (items.length && items.every(i => i.type === "dot")) return dotsHTML(items);
-  if (!items.length) return underlayHTML() + `<div class="empty">
+  if (!items.length) return underlayHTML() + allTextHTML() + `<div class="empty">
     <b>使い方</b><br>
     <ol class="getting-started">
       <li>道具を選んで図を置く</li>
@@ -2360,17 +2488,18 @@ function sideHTML(items) {
     </ol>
     <details class="side-help"><summary>便利な操作</summary>
     ダブルクリック … 文字を編集<br>
-    <span class="kbd">⌘</span>+<span class="kbd">Z</span> 戻す ・ <span class="kbd">⌘</span>+<span class="kbd">D</span> 複製<br>
+    <span class="kbd">${KEYS.undo}</span> 戻す ・ <span class="kbd">${KEYS.duplicate}</span> 複製<br>
     <span class="kbd">Delete</span> 削除 ・ 矢印キー 少し動かす<br>
     <span class="kbd">スペース</span>+ドラッグ 画面を動かす<br>
-    <span class="kbd">⌘</span>+スクロール / ピンチ 拡大縮小<br>
+    <span class="kbd">${MOD}</span>+スクロール / ピンチ 拡大縮小<br>
+    右クリック 複製・削除などのメニュー<br>
     <span class="kbd">Shift</span>+クリック 複数を選ぶ</details>
     <details class="side-help"><summary>数式</summary>
     文字の中の <code>$...$</code> は数式になります。<br>
     例:<code>$\\alpha$</code>、<code>$x_1$</code>、<code>$10^{-3}$</code><br>
     くわしくは右上の「？ → 数式の書き方」</details></div>`;
   const one = items[0], shapesSel = items.filter(isShape), edgesSel = items.filter(i => !isShape(i));
-  if (items.length === 1 && one.type === "circuit") return `<div class="sec"><h4>${CIRCUIT_NAMES[one.kind]}</h4>${one.kind === "opamp" ? "<p>上が反転入力（−）、下が非反転入力（＋）です。電源端子を省略した記号です。</p>" : one.kind === "optocoupler" ? "<p>左がLED、右がフォトトランジスタの4端子記号です。</p>" : one.kind === "switch" ? "<p>2端子のスイッチです。開く・閉じるを切り替えても配線は保たれます。</p>" : ["nmos", "pmos"].includes(one.kind) ? "<p>G：ゲート、D：ドレイン、S：ソース。基板端子を省略した簡略記号です。Pチャネルはゲートに白丸があります。</p>" : one.kind === "current_source" ? "<p>矢印は端子 a から b の向きです。回転で向きを変えられます。</p>" : one.kind === "variable_resistor" ? "<p>端子は2つです。矢印は値の調整を表します。</p>" : one.kind === "diode" ? "<p>三角形側がアノード、縦線側がカソードです。</p>" : one.kind === "voltage_dc" ? "<p>長い線が正極、短い線が負極です。</p>" : one.kind === "voltage_ac" ? "<p>交流の端子に固定した正極・負極はありません。</p>" : one.kind === "voltage" ? "<p>従来の記号と接続をそのまま保持しています。</p>" : ""}<label>部品名 <input id="c_name" maxlength="100"></label><label>値 <input id="c_value" maxlength="100"></label></div><div class="sec"><button class="btn wide" id="c_rotate">90度回転</button>${one.kind === "switch" ? seg("switchstate", [["open", "開く"], ["closed", "閉じる"]], one.closed ? "closed" : "open") : ""}${["nmos", "pmos"].includes(one.kind) ? '<label><input type="checkbox" id="c_pin_labels"> 端子名（G・D・S）を表示</label>' : ""}${CIRCUIT_PIN_NUMBERS[one.kind] ? `<label><input type="checkbox" id="c_pin_labels"> 端子番号を表示</label>${Object.keys(CIRCUIT_PIN_NUMBERS[one.kind]).map(pin => `<label>${({inverting:"反転入力（−）",noninverting:"非反転入力（＋）",output:"出力",anode:"アノード",cathode:"カソード",collector:"コレクタ",emitter:"エミッタ"})[pin]}の番号<input data-c-pin="${pin}" maxlength="8" value="${esc(one.pinNumbers?.[pin] ?? CIRCUIT_PIN_NUMBERS[one.kind][pin])}" placeholder="番号なし"></label>`).join("")}` : ""}${one.kind === "capacitor" ? '<label><input type="checkbox" id="c_polarized"> 極性あり</label>' : ""}</div><div class="sec"><button class="btn wide danger" id="p_delete">削除</button></div>`;
+  if (items.length === 1 && one.type === "circuit") return `<div class="sec"><h4>${CIRCUIT_NAMES[one.kind]}</h4>${one.kind === "opamp" ? "<p>上が反転入力（−）、下が非反転入力（＋）です。電源端子を省略した記号です。</p>" : one.kind === "optocoupler" ? "<p>左がLED、右がフォトトランジスタの4端子記号です。</p>" : one.kind === "switch" ? "<p>2端子のスイッチです。開く・閉じるを切り替えても配線は保たれます。</p>" : ["nmos", "pmos"].includes(one.kind) ? "<p>G：ゲート、D：ドレイン、S：ソース。基板端子を省略した簡略記号です。Pチャネルはゲートに白丸があります。</p>" : ["npn", "pnp"].includes(one.kind) ? "<p>B：ベース、C：コレクタ、E：エミッタ。矢印はエミッタにつき、NPN は外向き、PNP は内向きです。</p>" : one.kind === "led" ? "<p>三角形側がアノード、縦線側がカソードです。斜めの矢印は光を出す向きです。</p>" : ["zener", "photodiode"].includes(one.kind) ? "<p>三角形側がアノード、縦線側がカソードです。</p>" : one.kind === "solar_cell" ? "<p>長い線が正極、短い線が負極です。矢印は光が入る向きです。</p>" : one.kind === "antenna" ? "<p>端子は下の 1 つです。</p>" : ["voltmeter", "ammeter"].includes(one.kind) ? "<p>＋の印がある側が正極です。</p>" : one.kind === "current_source" ? "<p>矢印は端子 a から b の向きです。回転で向きを変えられます。</p>" : one.kind === "variable_resistor" ? "<p>端子は2つです。矢印は値の調整を表します。</p>" : one.kind === "diode" ? "<p>三角形側がアノード、縦線側がカソードです。</p>" : one.kind === "voltage_dc" ? "<p>長い線が正極、短い線が負極です。</p>" : one.kind === "voltage_ac" ? "<p>交流の端子に固定した正極・負極はありません。</p>" : one.kind === "voltage" ? "<p>従来の記号と接続をそのまま保持しています。</p>" : ""}<label>部品名 <input id="c_name" maxlength="100"></label><label>値 <input id="c_value" maxlength="100"></label></div>${numberFieldsHTML(one)}<div class="sec"><button class="btn wide" id="c_rotate">90度回転</button>${one.kind === "switch" ? seg("switchstate", [["open", "開く"], ["closed", "閉じる"]], one.closed ? "closed" : "open") : ""}${["nmos", "pmos"].includes(one.kind) ? '<label><input type="checkbox" id="c_pin_labels"> 端子名（G・D・S）を表示</label>' : ""}${["npn", "pnp"].includes(one.kind) ? '<label><input type="checkbox" id="c_pin_labels"> 端子名（B・C・E）を表示</label>' : ""}${CIRCUIT_PIN_NUMBERS[one.kind] ? `<label><input type="checkbox" id="c_pin_labels"> 端子番号を表示</label>${Object.keys(CIRCUIT_PIN_NUMBERS[one.kind]).map(pin => `<label>${({inverting:"反転入力（−）",noninverting:"非反転入力（＋）",output:"出力",anode:"アノード",cathode:"カソード",collector:"コレクタ",emitter:"エミッタ"})[pin]}の番号<input data-c-pin="${pin}" maxlength="8" value="${esc(one.pinNumbers?.[pin] ?? CIRCUIT_PIN_NUMBERS[one.kind][pin])}" placeholder="番号なし"></label>`).join("")}` : ""}${one.kind === "capacitor" ? '<label><input type="checkbox" id="c_polarized"> 極性あり</label>' : ""}</div><div class="sec"><button class="btn wide danger" id="p_delete">削除</button></div>`;
   if (items.length === 1 && (one.circuitWire || one.type === "circuit-junction")) return `<div class="sec"><h4>${one.circuitWire ? "回路配線" : "回路の接続点"}</h4></div>${one.circuitWire ? "<p>線を選び、両端の丸をドラッグすると長さや接続先を変えられます。</p>" + terminalSection(one) : ""}<div class="sec"><button class="btn wide danger" id="p_delete">削除</button></div>`;
   if (items.every(i => i.type === "image")) return `<div class="sec"><h4>${items.length === 1 ? "配置した画像" : `${items.length}枚の画像`}</h4>
     ${items.length === 1 ? `<p>${esc(one.name || "画像")}</p><label>幅（pt）<input id="image_width" type="number" min="20" max="10000" step="1" value="${Math.round(one.w * 100) / 100}"></label><p>縦横比を保って拡大・縮小します。角をドラッグしても変更できます。</p>` : ""}
@@ -2378,10 +2507,12 @@ function sideHTML(items) {
     <div class="sec"><h4>重なりの順番</h4><div class="grid2"><button class="btn" data-stack="front">最前面へ</button><button class="btn" data-stack="back">最背面へ</button></div></div>
     <div class="sec"><button class="btn wide danger" id="p_delete">削除</button></div>`;
   const same = k => items.every(i => i[k] === one[k]) ? one[k] : "";
-  const kinds = [...new Set(items.map(i => isWire(i) ? "配線" : KIND_NAME[i.type]))].join("・");
+  const kinds = [...new Set(items.map(i => isWire(i) ? "配線" : i.type === "symbol" ? SYMBOLS[i.kind]?.name || "記号" : KIND_NAME[i.type]))].join("・");
   let h = `<div class="sec"><h4>${items.length === 1 ? kinds : `${items.length} 個を選択中(${kinds})`}</h4>`;
   if (items.length === 1) h += `<button class="btn wide" id="p_text">文字を編集</button><button class="btn wide" id="p_format" style="margin-top:8px">文字の書式を設定</button>`;
+  else if (items.some(isShape)) h += `<p class="num-note">複数選択中は、位置・大きさ・回転角を数値で変えられません。</p>`;
   h += `</div>`;
+  if (items.length === 1 && isShape(one)) h += numberFieldsHTML(one);
   if (shapesSel.length) {
     const al = shapesSel.every(i => textAlign(i)[0] === textAlign(shapesSel[0])[0]) ? textAlign(shapesSel[0])[0] : "";
     const va = shapesSel.every(i => textAlign(i)[1] === textAlign(shapesSel[0])[1]) ? textAlign(shapesSel[0])[1] : "";
@@ -2404,14 +2535,21 @@ function sideHTML(items) {
     if (shapesSel.every(i => i.type === "poly"))
       h += `<div class="sec"><h4>角の数</h4><div class="stepper"><button id="sides_minus">−</button><input type="number" id="p_sides" min="3" max="12" value="${same("sides")}"><button id="sides_plus">＋</button></div>
         <div style="font-size:11.5px;color:var(--muted);margin-top:5px">3 で三角形、4 でひし形、6 で六角形</div></div>`;
+    if (shapesSel.every(i => i.type === "symbol"))
+      h += `<div class="sec"><h4>向き</h4><div class="grid2"><button class="btn" id="p_symrot" title="中心を動かさずに 90 度回します">↻ 90 度回す</button>`
+        + (shapesSel.every(i => canFlip(i.kind)) ? `<button class="btn" id="p_symflip" title="左右を入れ替えます(斜面の向き・回転の向きなど)">⇋ 左右反転</button>` : "") + `</div></div>`;
+    if (shapesSel.length && shapesSel.every(hasLiquid)) {
+      const lv = shapesSel.every(i => (i.liquid ?? 0) === (one.liquid ?? 0)) ? one.liquid ?? 0 : 0;
+      h += `<div class="sec"><h4>液面の高さ</h4><input type="range" class="slider" id="p_liquid" min="0" max="0.95" step="0.05" value="${lv}" title="左端にすると液体を描きません" style="width:100%">
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>なし</span><span>満杯</span></div></div>`;
+    }
     if (shapesSel.length === 1 && one.type === "gate")
       h += `<div class="sec"><h4>ゲートの種類</h4><select id="p_gate" style="width:100%">${Object.entries(GATE_NAMES).map(([v, l]) => `<option value="${v}" ${v === one.kind ? "selected" : ""}>${l}</option>`).join("")}</select></div>`
          + (["not", "buf", "dff"].includes(one.kind) ? "" : `<div class="sec"><h4>入力の数</h4><div class="stepper"><button id="nin_minus" title="入力を 1 本減らす">−</button><input type="number" id="p_nin" min="2" max="8" value="${gateIns(one)}"><button id="nin_plus" title="入力を 1 本増やす">＋</button></div></div>`);
   }
-  const k = navigator.platform.includes("Mac") ? "⌘" : "Ctrl+";
   h += `<div class="sec"><h4>重なりの順番</h4><div class="grid2">
-    <button class="btn" data-stack="front" title="いちばん前に出す(${k}Shift+])">⇈ 最前面へ</button><button class="btn" data-stack="up" title="1 つ前に出す(${k}])">↑ 1 つ前へ</button>
-    <button class="btn" data-stack="back" title="いちばん後ろに下げる(${k}Shift+[)">⇊ 最背面へ</button><button class="btn" data-stack="down" title="1 つ後ろに下げる(${k}[)">↓ 1 つ後ろへ</button></div></div>`;
+    <button class="btn" data-stack="front" title="${withKey("最前面へ", KEYS.front)}">⇈ 最前面へ</button><button class="btn" data-stack="up" title="${withKey("1 つ前へ", KEYS.up)}">↑ 1 つ前へ</button>
+    <button class="btn" data-stack="back" title="${withKey("最背面へ", KEYS.back)}">⇊ 最背面へ</button><button class="btn" data-stack="down" title="${withKey("1 つ後ろへ", KEYS.down)}">↓ 1 つ後ろへ</button></div></div>`;
   if (edgesSel.length && !edgesSel.some(isWire)) {
     const arrows = edgesSel.every(e => e.arrow === edgesSel[0].arrow) ? edgesSel[0].arrow : "";
     h += `<div class="sec"><h4>矢印</h4>${seg("arrow", [["none", sicon("arrowNone"), "矢印なし"], ["end", sicon("arrowEnd"), "終点に矢印"], ["both", sicon("arrowBoth"), "両端に矢印"]], arrows)}`;
@@ -2477,6 +2615,107 @@ function alignShapes(mode) {
   }
   commit();
 }
+// ---------------------------------------------------------------- 数値での位置・大きさ・回転角
+// 回路部品の形を変え、外枠(w・h)を計算し直して中心を保つ。つながった配線は引き直す。
+function setCircuitShape(i, change) {
+  const c = change.center || ctr(i);
+  for (const k of ["rotation", "tilt", "scaleX", "scaleY"]) if (change[k] !== undefined) i[k] = change[k];
+  if (!i.tilt) delete i.tilt;
+  if (i.scaleX === 1) delete i.scaleX;
+  if (i.scaleY === 1) delete i.scaleY;
+  const box = circuitBox({ ...i, type: i.kind });
+  i.w = box.w; i.h = box.h; i.x = c.x - i.w / 2; i.y = c.y - i.h / 2;
+  rerouteCircuitWires(i);
+}
+// 傾けた部品は外枠と端子の位置が合わないため、配線が部品の上を通るかの判定から外す
+const wireBodies = () => shapes().filter(s => s.type === "circuit" && !s.tilt);
+function rerouteCircuitWires(i) {
+  const parts = shapes().filter(s => s.type === "circuit");
+  const nodes = parts.flatMap(s => Object.entries(circuitPins({ ...s, type: s.kind, ...ctr(s) })).map(([pin, p]) => ({ ...p, id: s.id, pin })));
+  nodes.push(...shapes().filter(s => s.type === "circuit-junction").map(s => ({ ...ctr(s), id: s.id })));
+  const changed = edges().filter(e => e.circuitWire && [e.from.id, e.to.id].includes(i.id));
+  const pending = new Set(changed), routed = [];
+  const unchanged = edges().filter(e => e.circuitWire && !pending.has(e) && edgeOk(e)).map(e => ({ points: edgeGeom(e).pts, ends: [e.from, e.to] }));
+  for (const e of changed) {
+    const ends = [e.from, e.to], start = refPt(e.from), end = refPt(e.to);
+    const candidate = circuitRouteCandidates(start, end, pinDir(e.from), pinDir(e.to), wireBodies(), S.doc.grid)
+      .find(points => !circuitRouteConflict(points, ends, [...unchanged, ...routed], nodes));
+    if (candidate) { e.points = candidate.slice(1, -1); routed.push({ points: candidate, ends }); }
+  }
+}
+// 回路部品の、傾ける前の向きでの幅・高さ
+function circuitSize(i) {
+  const spec = CIRCUIT_TYPES[i.kind], sx = i.scaleX ?? 1, sy = i.scaleY ?? 1;
+  return (i.rotation || 0) % 180 ? { w: spec.height * sy, h: spec.width * sx } : { w: spec.width * sx, h: spec.height * sy };
+}
+const NUM_SIZE_ITEMS = ["rect", "ellipse", "trap", "poly", "note", "text", "gate", "symbol"];
+const roundNum = v => Math.round(v * 100) / 100;
+function numberFieldsHTML(one) {
+  const circuit = one.type === "circuit";
+  if (!circuit && !NUM_SIZE_ITEMS.includes(one.type)) return "";
+  const at = circuit ? ctr(one) : one, size = circuit ? circuitSize(one) : one;
+  let h = `<div class="sec num-fields"><h4>位置と大きさ</h4>
+    <div class="grid2"><label>${circuit ? "中心" : "左上"} X<input id="n_x" type="number" step="1" value="${Math.round(at.x)}"></label><label>${circuit ? "中心" : "左上"} Y<input id="n_y" type="number" step="1" value="${Math.round(at.y)}"></label></div>
+    <div class="grid2"><label>幅<input id="n_w" type="number" min="4" max="5000" step="1" value="${roundNum(size.w)}"></label><label>高さ<input id="n_h" type="number" min="4" max="5000" step="1" value="${roundNum(size.h)}"></label></div>
+    <label class="ck"><input type="checkbox" id="n_lock"${S.lockAspect !== false ? " checked" : ""}> 縦横比を固定</label>`;
+  if (circuit) h += `<div class="grid2"><label>回転角（度）<input id="n_angle" type="number" min="0" max="359" step="1" value="${roundNum(((one.rotation || 0) + (one.tilt || 0)) % 360)}"></label><label>文字の倍率<input id="n_ts" type="number" min="0.5" max="3" step="0.1" value="${roundNum(one.textScale ?? 1)}"></label></div>`;
+  h += `<p class="num-note">Enter を押すか、ほかの所を押すと反映します。グリッドへの吸着はしません。${circuit ? "幅・高さは傾ける前の大きさです。" : ""}</p></div>`;
+  return h;
+}
+function bindNumberFields(items, set) {
+  if (items.length !== 1 || !$("n_x")) return;
+  const one = items[0], circuit = one.type === "circuit";
+  // 確定時(Enter・フォーカスを外したとき)に値を確かめ、だめなら元の値に戻す
+  const field = (id, ok, apply) => {
+    const n = $(id); if (!n) return;
+    const before = n.value;
+    n.onchange = () => {
+      const raw = n.value.trim(), v = Number(raw);
+      if (!raw || !Number.isFinite(v) || !ok(v)) { n.value = before; toast("その値は使えないため、元に戻しました"); return; }
+      set(i => apply(i, v));
+    };
+  };
+  $("n_lock").onchange = e => { S.lockAspect = e.target.checked; };
+  const finite = v => Math.abs(v) <= 100000;
+  field("n_x", finite, (i, v) => circuit ? setCircuitShape(i, { center: { x: v, y: ctr(i).y } }) : (i.x = v));
+  field("n_y", finite, (i, v) => circuit ? setCircuitShape(i, { center: { x: ctr(i).x, y: v } }) : (i.y = v));
+  const sizeOk = v => v >= 4 && v <= 5000;
+  const resize = (i, v, axis) => {
+    const lock = S.lockAspect !== false;
+    if (circuit) {
+      const cur = circuitSize(i), r = v / cur[axis], turned = (i.rotation || 0) % 180;
+      const sx = i.scaleX ?? 1, sy = i.scaleY ?? 1;
+      if (lock) setCircuitShape(i, { scaleX: sx * r, scaleY: sy * r });
+      else if ((axis === "w") !== !!turned) setCircuitShape(i, { scaleX: sx * r });
+      else setCircuitShape(i, { scaleY: sy * r });
+    } else {
+      const other = axis === "w" ? "h" : "w";
+      if (lock) i[other] = i[other] * v / i[axis];
+      i[axis] = v;
+    }
+  };
+  field("n_w", sizeOk, (i, v) => resize(i, v, "w"));
+  field("n_h", sizeOk, (i, v) => resize(i, v, "h"));
+  field("n_angle", v => v >= 0 && v < 360, (i, v) => {
+    const rotation = Math.floor(v / 90) * 90 % 360;
+    setCircuitShape(i, { rotation, tilt: roundNum(v - rotation) });
+  });
+  field("n_ts", v => v >= 0.5 && v <= 3, (i, v) => { if (v === 1) delete i.textScale; else i.textScale = v; });
+}
+
+// ---------------------------------------------------------------- 整列ガイド
+const unionBox = list => {
+  const x = Math.min(...list.map(i => i.x)), y = Math.min(...list.map(i => i.y));
+  return { x, y, w: Math.max(...list.map(i => i.x + i.w)) - x, h: Math.max(...list.map(i => i.y + i.h)) - y };
+};
+// 整列の相手:動かしていない図形のうち、画面とその周り(画面 1 つ分)にあるもの。ドラッグの始めに一度だけ作る。
+function guideTargets(sel) {
+  const v = S.view, mx = S.vw, my = S.vh;
+  return shapes().filter(s => !sel.has(s.id) && !hiddenDot(s) &&
+    s.x + s.w >= v.x - mx && s.x <= v.x + S.vw + mx && s.y + s.h >= v.y - my && s.y <= v.y + S.vh + my)
+    .map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h }));
+}
+
 function bindSide() {
   const items = selItems();
   const u = S.doc.underlay;
@@ -2487,6 +2726,15 @@ function bindSide() {
     $("u_op").onchange = () => commit();
   }
   if ($("u_del")) $("u_del").onclick = () => { delete S.doc.underlay; S.underEdit = false; lastPropsKey = ""; commit(); };
+  if ($("all_fs_down")) {
+    $("all_fs_down").onclick = () => scaleAllText(0.9);
+    $("all_fs_up").onclick = () => scaleAllText(1.1);
+    $("all_fs_apply").onclick = () => {
+      const v = Number($("all_fs_rate").value);
+      if (!Number.isFinite(v) || v < 0.1 || v > 10) { toast("倍率は 0.1〜10 の数で入れてください"); return; }
+      scaleAllText(v);
+    };
+  }
   const set = fn => { items.forEach(fn); commit(); };
   if ($("point_size")) $("point_size").onchange = e => {
     const v = Number(e.target.value);
@@ -2502,22 +2750,8 @@ function bindSide() {
   if ($("c_pin_labels")) { $("c_pin_labels").checked = items[0].pinLabels !== false; $("c_pin_labels").onchange = e => { const checked = e.target.checked; set(i => i.pinLabels = checked); }; }
   document.querySelectorAll("[data-c-pin]").forEach(n => n.onchange = e => { const pin = e.target.dataset.cPin, value = e.target.value; set(i => { i.pinNumbers = {...i.pinNumbers, [pin]:value}; }); });
   if ($("c_polarized")) { $("c_polarized").checked = !!items[0].polarized; $("c_polarized").onchange = e => set(i => i.polarized = e.target.checked); }
-  if ($("c_rotate")) $("c_rotate").onclick = () => set(i => {
-    const c = ctr(i); i.rotation = ((i.rotation || 0) + 90) % 360;
-    if (i.kind !== "ground") { [i.w, i.h] = [i.h, i.w]; i.x = c.x - i.w / 2; i.y = c.y - i.h / 2; }
-    const parts = shapes().filter(s => s.type === "circuit");
-    const nodes = parts.flatMap(s => Object.entries(circuitPins({ ...s, type: s.kind, ...ctr(s) })).map(([pin, p]) => ({ ...p, id: s.id, pin })));
-    nodes.push(...shapes().filter(s => s.type === "circuit-junction").map(s => ({ ...ctr(s), id: s.id })));
-    const changed = edges().filter(e => e.circuitWire && [e.from.id, e.to.id].includes(i.id));
-    const pending = new Set(changed), routed = [];
-    const unchanged = edges().filter(e => e.circuitWire && !pending.has(e) && edgeOk(e)).map(e => ({ points: edgeGeom(e).pts, ends: [e.from, e.to] }));
-    for (const e of changed) {
-      const ends = [e.from, e.to], start = refPt(e.from), end = refPt(e.to);
-      const candidate = circuitRouteCandidates(start, end, pinDir(e.from), pinDir(e.to), parts, S.doc.grid)
-        .find(points => !circuitRouteConflict(points, ends, [...unchanged, ...routed], nodes));
-      if (candidate) { e.points = candidate.slice(1, -1); routed.push({ points: candidate, ends }); }
-    }
-  });
+  if ($("c_rotate")) $("c_rotate").onclick = () => set(i => setCircuitShape(i, { rotation: ((i.rotation || 0) + 90) % 360 }));
+  bindNumberFields(items, set);
   if ($("image_width")) $("image_width").onchange = e => {
     const w=+e.target.value;
     if (!Number.isFinite(w) || w < 20 || w > 10000) { e.target.value=items[0].w; return; }
@@ -2559,6 +2793,10 @@ function bindSide() {
   on("p_format", "click", () => { if (S.editing != null) closeEditor(true); openFormatEditor(items[0]); });
   on("p_inset", "input", e => { items.forEach(i => { if (i.type === "trap") i.inset = +e.target.value; }); render({ keepProperties: true }); });
   on("p_inset", "change", () => commit());
+  on("p_symrot", "click", () => set(i => { if (i.type === "symbol") rotateSymbol(i); }));
+  on("p_symflip", "click", () => set(i => { if (i.type === "symbol") i.flip = !i.flip; }));
+  on("p_liquid", "input", e => { items.forEach(i => { if (hasLiquid(i)) i.liquid = +e.target.value; }); render({ keepProperties: true }); });
+  on("p_liquid", "change", () => commit());
   const sides = n => { n = Math.max(3, Math.min(12, n)); set(i => { if (i.type === "poly") i.sides = n; }); };
   on("sides_minus", "click", () => sides((+$("p_sides").value || 6) - 1)); on("sides_plus", "click", () => sides((+$("p_sides").value || 6) + 1));
   on("p_sides", "change", e => sides(+e.target.value || 6));
@@ -2598,14 +2836,14 @@ const one = items => items[0] || {};
 let lastPropsKey = "";
 function updateUI(keepProperties = false) {
   document.querySelectorAll(".tool-panel .tool").forEach(b => {
-    const active = b.dataset.tool === S.tool && (S.tool !== "gate" || b.dataset.gate === S.gateKind) && (S.tool !== "circuit" || b.dataset.circuit === S.circuitKind);
+    const active = b.dataset.tool === S.tool && (S.tool !== "gate" || b.dataset.gate === S.gateKind) && (S.tool !== "circuit" || b.dataset.circuit === S.circuitKind) && (S.tool !== "symbol" || b.dataset.symbol === S.symbolKind);
     b.classList.toggle("on", active); b.setAttribute("aria-pressed", String(active));
   });
   $("g_show").checked = S.doc.showGrid; $("g_snap").checked = S.doc.snap; $("g_edge_snap").checked = S.doc.snapEdge; $("g_size").value = String(S.doc.grid);
   $("b_undo").disabled = !S.hist.length; $("b_redo").disabled = !S.fut.length;
   $("b_dup").disabled = $("b_del").disabled = !S.sel.length;
   $("zpct").textContent = Number((S.zoom * 100).toPrecision(3)) + "%";
-  const key = JSON.stringify(selItems()) + "|" + (S.doc.underlay ? [S.doc.underlay.visible, !!S.underEdit].join() : "");
+  const key = JSON.stringify(selItems()) + "|" + (S.sel.length ? "" : S.doc.items.some(hasText)) + "|" + (S.doc.underlay ? [S.doc.underlay.visible, !!S.underEdit].join() : "");
   if (key !== lastPropsKey && !S.drag && !keepProperties) { lastPropsKey = key; $("side").innerHTML = sideHTML(selItems()); bindSide(); }
   if (S.simulation) {
     $("hint").textContent = "シミュレーション中。終了すると作図に戻ります。";
@@ -2621,7 +2859,7 @@ function updateUI(keepProperties = false) {
     $("hint").innerHTML = `<b style="color:var(--ink)">選択</b> ・ つながっていない線はそのまま移動、つながっている線はスライドして伸び縮み(⌥ を押しながらなら外して移動)。<b>この線から分岐するには、左の「配線」を選んで線の上をクリック</b>(緑の輪が出ます)`; return;
   }
   const t = TOOLS.find(t => t[0] === S.tool) || TOOLS[0];
-  const name = S.tool === "gate" ? GATE_NAMES[S.gateKind || "and"] : S.tool === "circuit" ? CIRCUIT_NAMES[S.circuitKind || "resistor"] : TOOL_LABEL[S.tool];
+  const name = S.tool === "symbol" ? SYMBOLS[S.symbolKind]?.name || "記号" : S.tool === "gate" ? GATE_NAMES[S.gateKind || "and"] : S.tool === "circuit" ? CIRCUIT_NAMES[S.circuitKind || "resistor"] : TOOL_LABEL[S.tool];
   if (S.underEdit) { $("hint").innerHTML = `<b style="color:var(--ink)">下絵の調整</b> ・ 下絵をドラッグで移動、右下の角で拡大縮小。終わったら右の「✓ 調整を終える」`; return; }
   if (S.wdraft) { $("hint").innerHTML = `<b style="color:var(--ink)">配線</b> ・ 行き先(端子・接続点・配線の途中)をクリック。何もない所をクリックするとそこを通ります。ダブルクリックでその場で終わり、Esc でやめる`; return; }
   if (S.tool === "circuit-wire") {
@@ -2655,13 +2893,14 @@ function updateCursor(ev) {
 
 // ------------------------------------------------------------------ 自動整列とシミュレーション
 const flowTypes = new Set(["ellipse", "rect", "poly", "trap"]);
+const isFlowNode = i => flowTypes.has(i?.type) || (i?.type === "symbol" && SYMBOLS[i.kind]?.section === "flow");
 async function autoLayout() {
   if (S.simulation || S.drag || S.splitPending) return;
   closeEditor(true);
   const snapshot = S.committed;
   const items = S.doc.items;
-  const selected = S.sel.filter(id => flowTypes.has(get(id)?.type));
-  const nodes = items.filter(i => flowTypes.has(i.type) && (!selected.length || selected.includes(i.id)));
+  const selected = S.sel.filter(id => isFlowNode(get(id)));
+  const nodes = items.filter(i => isFlowNode(i) && (!selected.length || selected.includes(i.id)));
   const ids = new Set(nodes.map(i => i.id));
   const links = edges().filter(e => !isWire(e) && !e.circuitWire && ids.has(e.from.id) && ids.has(e.to.id)).map(e => ({
     id: e.id, source: e.arrow === "start" ? e.to.id : e.from.id,
@@ -2871,8 +3110,9 @@ $("z_fit").onclick = () => zoomFit();
 $("b_locate").onclick = () => {
   closeEditor(true);
   const parts = shapes().filter(s => !["dot","circuit-junction"].includes(s.type));
-  const nameOf = s => (s.name || s.text || (s.type === "circuit" ? CIRCUIT_NAMES[s.kind] : s.type === "gate" ? GATE_NAMES[s.kind] : KIND_NAME[s.type]) || "パーツ").trim();
-  dialog("パーツへ移動", parts.length ? `<label class="locate-search">名前で検索<input type="search" id="locate_search" placeholder="部品名・文字・種類"></label><div class="locate-list">${parts.map(s => `<button type="button" class="locate-part" data-locate="${s.id}"><span><b>${esc(nameOf(s))}</b><small>${esc([s.type === "circuit" ? CIRCUIT_NAMES[s.kind] : s.type === "gate" ? GATE_NAMES[s.kind] : KIND_NAME[s.type],s.value].filter(Boolean).join(" · "))}</small></span><span class="locate-id">#${s.id} ↗</span></button>`).join("")}</div><p id="locate_empty" hidden>該当するパーツがありません。</p>` : "<p>まだパーツがありません。作図面に置くと、ここから移動できます。</p>");
+  const typeName = s => s.type === "circuit" ? CIRCUIT_NAMES[s.kind] : s.type === "gate" ? GATE_NAMES[s.kind] : s.type === "symbol" ? SYMBOLS[s.kind]?.name : KIND_NAME[s.type];
+  const nameOf = s => (s.name || s.text || typeName(s) || "パーツ").trim();
+  dialog("パーツへ移動", parts.length ? `<label class="locate-search">名前で検索<input type="search" id="locate_search" placeholder="部品名・文字・種類"></label><div class="locate-list">${parts.map(s => `<button type="button" class="locate-part" data-locate="${s.id}"><span><b>${esc(nameOf(s))}</b><small>${esc([typeName(s),s.value].filter(Boolean).join(" · "))}</small></span><span class="locate-id">#${s.id} ↗</span></button>`).join("")}</div><p id="locate_empty" hidden>該当するパーツがありません。</p>` : "<p>まだパーツがありません。作図面に置くと、ここから移動できます。</p>");
   const buttons = [...document.querySelectorAll("[data-locate]")];
   buttons.forEach(b => b.onclick = () => {
     const item = get(+b.dataset.locate); if (!item) return;

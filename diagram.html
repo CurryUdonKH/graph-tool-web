@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>状態遷移図・論理回路・ブロック図を無料で作成(ブラウザだけ)| 実験データ グラフ作成ツール</title>
-<meta name="description" content="実験レポートの状態遷移図・ブロック図・論理回路を、ブラウザだけで無料作成。論理ゲート(AND・OR・NOT・NAND・NOR・XOR・D フリップフロップ)、縦横に自動で引ける配線、LaTeX の数式。PDF / PNG / SVG で保存。登録不要。">
+<meta name="description" content="実験レポートの状態遷移図・ブロック図・論理回路・フロー図・実験装置図を、ブラウザだけで無料作成。論理ゲート、電気回路、ばね・滑車などの力学、レンズ・鏡などの光学、ビーカー・フラスコなどの化学の器具、細胞・DNA などの生物、ネットワーク機器、ブロック線図の記号、LaTeX の数式。PDF / PNG / SVG で保存。登録不要。">
 <link rel="canonical" href="https://graph-tool-web.pages.dev/diagram">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/common.css">
@@ -45,6 +45,7 @@
   <div class="popwrap"><button class="btn icon" id="d_more" title="使い方・数式の書き方・保存について" aria-label="ヘルプ">？</button>
     <div class="pop" id="p_more">
       <a class="item" href="help.html" target="_blank" rel="noopener">使い方(別のタブで開く)</a>
+      <button class="item" id="m_keys">⌨ ショートカット一覧</button>
       <button class="item" id="m_math">∑ 数式の書き方(上付き・下付き・ギリシャ文字)</button>
       <button class="item" id="m_about">ⓘ 保存について</button>
     </div>
@@ -54,11 +55,11 @@
 <div id="app">
   <div id="top">
     <div class="editing-actions" aria-label="編集操作">
-    <button class="ib" id="b_undo" title="元に戻す(⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>戻す</button>
-    <button class="ib" id="b_redo" title="やり直す(⇧⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>やり直す</button>
+    <button class="ib" id="b_undo" title="元に戻す (Ctrl/⌘+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>戻す</button>
+    <button class="ib" id="b_redo" title="やり直す (Ctrl/⌘+Shift+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>やり直す</button>
     <div class="sep"></div>
-    <button class="ib" id="b_dup" title="複製(Ctrl／⌘ + D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>複製</button>
-    <button class="ib" id="b_del" title="削除(Delete)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>削除</button>
+    <button class="ib" id="b_dup" title="複製 (Ctrl/⌘+D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>複製</button>
+    <button class="ib" id="b_del" title="削除 (Delete)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>削除</button>
     <div class="sep"></div>
     <button class="ib" id="b_image" title="PNG・JPEGを画像として配置。書き出す図にも含まれます">画像を配置</button>
     <input type="file" id="f_image" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
@@ -71,9 +72,9 @@
     <label class="chk" title="図形の辺・中心や線の端を、近くの図形の縁に合わせる"><input type="checkbox" id="g_edge_snap">図形の縁に吸着</label>
     <select id="g_size" title="グリッドの間隔"><option value="10">10</option><option value="20">20</option><option value="40">40</option></select>
     <div class="sep"></div>
-    <button class="ib" id="z_out" title="縮小(− キー)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/></svg></button>
-    <button class="ib" id="z_reset" title="100% に戻す(0 キー)"><span id="zpct">100%</span></button>
-    <button class="ib" id="z_in" title="拡大(+ キー)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/></svg></button>
+    <button class="ib" id="z_out" title="縮小 (−)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/></svg></button>
+    <button class="ib" id="z_reset" title="100% に戻す (0)"><span id="zpct">100%</span></button>
+    <button class="ib" id="z_in" title="拡大 (+)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/></svg></button>
     <button class="ib" id="z_fit" title="描いた図が全部見える大きさにする"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>全体</button>
     <button class="ib" id="b_locate" title="置いたパーツを一覧から選び、その場所へ移動する"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg>パーツへ移動</button>
     </div>
@@ -87,11 +88,11 @@
       <div id="palette"></div><p id="tool_no_results" class="palette-no-results" role="status" hidden>見つかりません。別の名前で検索してください。</p>
     </aside>
     <div class="canvas-panel"><div class="canvas-heading"><b>作図スペース</b><div class="canvas-actions"><button type="button" class="ib" id="d_templates">テンプレート</button><button type="button" class="ib" id="b_layout" title="選んだ状態・ブロックを矢印に沿って並べる。未選択なら図全体">自動整列</button><button type="button" class="ib" id="b_simulate" aria-pressed="false">シミュレーション</button></div><button class="ib sketch-entry" id="b_sketch" title="普段の AI で手書き画像を JSON に変換し、確認して取り込みます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h12l4 4v12H4zM16 4v4h4M8 15l3-3 2 2 3-3"/></svg><span><b>AIで手書き図を清書</b><small>いつもの AI で変換 → 結果を貼り付け</small></span></button></div><section id="simulation_controls" class="simulation-controls" aria-label="シミュレーション操作" hidden></section><div id="wrap"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg><textarea id="edit" rows="1"></textarea></div></div>
-    <aside class="properties-panel" aria-label="選択したものの設定"><div class="panel-heading"><b>設定</b><span>選択したものを調整</span></div><div id="side"></div></aside>
+    <aside class="properties-panel" aria-label="選択したものの設定"><details id="sketch_notes" class="sketch-notes-panel" open hidden><summary>AI 取り込みの注意事項 <span id="sketch_notes_count"></span></summary><ul id="sketch_notes_list"></ul><button type="button" class="btn" id="sketch_notes_done">直し終えたので消す</button></details><div class="panel-heading"><b>設定</b><span>選択したものを調整</span></div><div id="side"></div></aside>
   </div>
   <div class="diagram-footer">
     <div id="hint"></div>
-    <div class="diagram-keys" aria-label="よく使うショートカット"><span>空白をダブルクリックで状態追加</span><span><kbd>Ctrl / ⌘</kbd> + <kbd>D</kbd> 複製</span><span><kbd>↑↓←→</kbd> 微移動</span><span><kbd>Esc</kbd> 解除</span></div>
+    <div class="diagram-keys" aria-label="よく使うショートカット"><span>空白をダブルクリックで状態追加</span><span><kbd>Ctrl/⌘+D</kbd> 複製</span><span>右クリックでメニュー</span><span><kbd>↑↓←→</kbd> 微移動</span><span><kbd>Esc</kbd> 解除</span></div>
   </div>
 </div>
 
@@ -102,7 +103,7 @@
   <div class="sketch-prompt-actions"><button type="button" class="btn" id="sketch_copy">変換指示をコピー</button><span id="sketch_copy_status" role="status"></span></div>
   <details class="sketch-instructions"><summary>詳しく見る</summary>
     <p>JSON または単一のコードブロックを貼り付けるか、JSON ファイルを選べます。画像や JSON は、このツールから外部へ送信されません。</p>
-    <p>対応: 四角、楕円、台形、多角形、注釈、文字、直線・曲線の矢印と、抵抗・電源などの電気回路。論理ゲートや同じ図形に戻る線は取り込めません。</p>
+    <p>対応: 四角、楕円、台形、多角形、注釈、文字、分野ごとの記号(フロー図・力学・光学・化学・生物など)、直線・曲線・直角の矢印と、抵抗・電源などの電気回路。論理ゲートや同じ図形に戻る線は取り込めません。</p>
     <label for="sketch_prompt">変換指示を表示・手動でコピー</label><textarea id="sketch_prompt" readonly rows="6" aria-label="AI への変換指示"></textarea>
   </details>
   <label class="sketch-label" for="sketch_input">JSON を貼り付ける</label>
@@ -147,6 +148,7 @@
   <p class="format-note">数式の一部を選んだ場合、書式は数式全体に適用します。見本は入力した記号で表示し、図と書き出しでは数式として描きます。</p>
   <div class="acts"><button type="button" class="btn" id="format_cancel">やめる</button><button type="button" class="btn primary" id="format_save">適用する</button></div>
 </dialog>
+<div class="popwrap ctx-wrap"><div id="ctx_menu" class="pop ctx-menu" role="menu" aria-label="右クリックメニュー"></div></div>
 <dialog id="dlg"><h3 id="dlg_t"></h3><div id="dlg_b"></div><div class="acts" id="dlg_a"></div></dialog>
 <div id="toast"></div>
 <div id="busy">書き出しの準備をしています…</div>

@@ -1,0 +1,14 @@
+{"version":1,"nodes":[
+{"id":"id1","type":"rect","x":120,"y":30,"w":260,"h":80,"text":"データベース検索\n(n = 1,234)"},
+{"id":"sc","type":"rect","x":120,"y":170,"w":260,"h":80,"text":"重複除去後の文献\n(n = 980)"},
+{"id":"ex1","type":"rect","x":470,"y":170,"w":240,"h":80,"text":"除外\n(n = 850)"},
+{"id":"el","type":"rect","x":120,"y":310,"w":260,"h":80,"text":"全文を確認\n(n = 130)"},
+{"id":"ex2","type":"rect","x":470,"y":310,"w":240,"h":80,"text":"除外(理由つき)\n(n = 98)"},
+{"id":"inc","type":"rect","x":120,"y":450,"w":260,"h":80,"text":"採用した研究\n(n = 32)"}],
+"edges":[
+{"id":"a1","from":{"node":"id1","side":"bottom"},"to":{"node":"sc","side":"top"},"arrow":"end","label":""},
+{"id":"a2","from":{"node":"sc","side":"right"},"to":{"node":"ex1","side":"left"},"arrow":"end","label":""},
+{"id":"a3","from":{"node":"sc","side":"bottom"},"to":{"node":"el","side":"top"},"arrow":"end","label":""},
+{"id":"a4","from":{"node":"el","side":"right"},"to":{"node":"ex2","side":"left"},"arrow":"end","label":""},
+{"id":"a5","from":{"node":"el","side":"bottom"},"to":{"node":"inc","side":"top"},"arrow":"end","label":""}],
+"uncertain":[]}
