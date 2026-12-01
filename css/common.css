@@ -209,7 +209,7 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: var(--s
 #bar .apps a { padding: var(--size-4px) var(--size-11px); border-radius: var(--size-7px); color: var(--muted); text-decoration: none; font-size: var(--size-12-5px); white-space: nowrap; }
 #bar .apps a:hover { color: var(--ink); background: var(--color-hex-e8e8e4); }
 #bar .apps a.on { background: var(--color-hex-fff); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px var(--color-rgba-0-0-0-08); }
-#bar .apps small { font-size: var(--size-10px); margin-left: var(--size-4px); padding: 0 var(--size-5px); border-radius: var(--size-99px); background: var(--color-hex-e4e4df); color: var(--muted); font-weight: normal; }
+#bar .apps small { font-size: var(--size-10px); margin-left: var(--size-4px); padding: 0 var(--size-5px); border-radius: var(--size-99px); background: var(--color-hex-e4e4df); color: var(--ink); font-weight: normal; }
 #bar .doc { display: inline-flex; align-items: center; gap: var(--size-6px); margin-left: var(--size-4px); }
 #d_pick { max-width: 190px; height: 30px; }
 #d_name { font: inherit; height: 30px; padding: 0 var(--size-8px); border: 1px solid var(--color-hex-d3d3ce); border-radius: var(--size-6px); width: 170px; min-width: 90px; }

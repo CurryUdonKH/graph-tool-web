@@ -39,7 +39,7 @@ svg#svg { display: block; user-select: none; }
 #palette { width: 88px; padding: var(--ui-size-12px) var(--ui-size-8px); background: var(--ui-color-hex-e9eef7); }
 .ptitle { color: var(--ui-color-hex-65748d); font-size: var(--ui-size-12px); margin: var(--ui-size-12px) var(--ui-size-4px) var(--ui-size-8px); }
 .tool { font-size: var(--ui-size-12px); padding: var(--ui-size-8px) var(--ui-size-4px); border-radius: var(--ui-size-8px); }
-.tool.on { background: var(--ui-color-hex-fff); color: var(--ui-color-hex-274f9e); box-shadow: 0 2px 8px var(--ui-color-rgba-30-50-90-1); }
+.tool.on { background: var(--ui-color-hex-fff); color: var(--ui-color-hex-274f9e); }
 #side { width: 260px; background: var(--ui-color-hex-fff); padding: var(--ui-size-24px) var(--ui-size-16px); }
 #hint { padding: var(--ui-size-8px) var(--ui-size-16px); background: var(--ui-color-hex-edf1f8); }
 /* 作業面を中心に、道具と設定を独立した欄として並べる */
