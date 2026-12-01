@@ -6,6 +6,8 @@ import { colLetter, areaLabel, pairProblem, pairTable, guessPairHeader } from ".
 import { parseCellRange, containsCell } from "./scatter/range.mjs";
 
 const MAXR = 2000;
+const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+let zoom = 1;   // 表の大きさ(ウィンドウを閉じても覚えておく)
 
 export function openPairDialog({ books, pick = null, initial = null, readRows, openFile, title = "データを追加", okLabel = "追加" }) {
   return new Promise(resolve => {
@@ -24,7 +26,8 @@ export function openPairDialog({ books, pick = null, initial = null, readRows, o
         <label class="pair-field" data-role="y"><span class="pair-step">2</span><span class="pair-field-name">縦軸 Y の範囲</span><input id="pd_y" type="text" placeholder="例: C3:D20" autocomplete="off"></label>
       </div>
       <p class="pair-hint" id="pd_hint"></p>
-      <div class="pair-opts"><label class="ck"><input type="checkbox" id="pd_head">範囲の先頭のセルを名前にする</label><span id="pd_preview" class="sub" role="status"></span></div>
+      <div class="pair-opts"><label class="ck"><input type="checkbox" id="pd_head">範囲の先頭のセルを名前にする</label><span id="pd_preview" class="sub" role="status"></span>
+        <span class="pair-zoom" role="group" aria-label="表の大きさ"><button type="button" class="btn" id="pd_zout" title="表を小さく (⌘ / Ctrl + スクロール、ピンチでも)" aria-label="表を小さく">−</button><button type="button" class="btn" id="pd_zreset" title="100% に戻す"></button><button type="button" class="btn" id="pd_zin" title="表を大きく (⌘ / Ctrl + スクロール、ピンチでも)" aria-label="表を大きく">+</button></span></div>
       <div class="pair-grid-wrap" id="pd_gridwrap"></div>
       <div class="acts"><span id="pd_err" class="pair-err" role="alert"></span><button type="button" class="btn" id="pd_cancel">キャンセル</button><button type="button" class="btn primary" id="pd_ok">${esc(okLabel)}</button></div>`;
     document.body.appendChild(dlg);
@@ -160,6 +163,33 @@ export function openPairDialog({ books, pick = null, initial = null, readRows, o
       input.addEventListener("change", apply);
       input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); apply(); } });
     }
+    // ---------------------------------------------------------------- 表の拡大・縮小
+    function setZoom(z) {
+      zoom = Math.min(ZOOMS.at(-1), Math.max(ZOOMS[0], z));
+      q("pd_gridwrap").style.setProperty("--pair-zoom", zoom);
+      q("pd_zreset").textContent = `${Math.round(zoom * 100)}%`;
+      q("pd_zout").disabled = zoom <= ZOOMS[0];
+      q("pd_zin").disabled = zoom >= ZOOMS.at(-1);
+    }
+    const step = dir => setZoom(dir > 0 ? ZOOMS.find(z => z > zoom + 1e-6) ?? ZOOMS.at(-1) : [...ZOOMS].reverse().find(z => z < zoom - 1e-6) ?? ZOOMS[0]);
+    q("pd_zin").onclick = () => step(1);
+    q("pd_zout").onclick = () => step(-1);
+    q("pd_zreset").onclick = () => setZoom(1);
+    q("pd_gridwrap").addEventListener("wheel", e => {
+      if (!e.ctrlKey && !e.metaKey) return;   // ピンチは ctrlKey つきのスクロールとして届く
+      e.preventDefault();
+      // マウスのホイールは 1 目盛りで 1 段、トラックパッドのピンチはなめらかに
+      if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) step(-Math.sign(e.deltaY));
+      else setZoom(zoom * Math.exp(-e.deltaY * 0.01));
+    }, { passive: false });
+    dlg.addEventListener("keydown", e => {
+      if (!(e.metaKey || e.ctrlKey) || e.target.matches("input[type=text]")) return;
+      if (e.key === "+" || e.key === "=" || e.key === ";") { e.preventDefault(); step(1); }
+      else if (e.key === "-") { e.preventDefault(); step(-1); }
+      else if (e.key === "0") { e.preventDefault(); setZoom(1); }
+    });
+    setZoom(zoom);
+
     q("pd_head").onchange = e => { header = e.target.checked; headerTouched = true; update(); };
 
     function paint() {
