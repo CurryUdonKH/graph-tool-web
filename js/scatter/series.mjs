@@ -36,8 +36,12 @@ export function computeScatterSeries(src, st) {
       const legacyKey = key.replaceAll("\u0000", "\ufffd");
       if (!Object.hasOwn(st.labels, key) && Object.hasOwn(st.labels, legacyKey)) st.labels[key] = st.labels[legacyKey];
       const name = f.name.replace(/\.[^.]+$/,'');
-      series.push({file:f.name,xFile:xfile.name,x,y,key,xs,ys,label:st.labels[key] ?? (src.length>1 ? `${name}: ${y}` : y)});
+      series.push({file:f.name,xFile:xfile.name,x,y,key,xs,ys,label:st.labels[key] ?? (src.length>1 && !f.pair ? `${name}: ${y}` : y),auto:!Object.hasOwn(st.labels,key),where:f.pair ? (f.sheet && f.sheets?.length > 1 ? f.sheet : (f.workbookName || f.name).replace(/\.[^.]+$/,'')) : null});
     }
   }
+  // 軸ごとに選んだデータで、凡例の名前が重なるときは、シート名かファイル名を添える
+  const dup = series.filter(s => s.auto && s.where && series.some(o => o !== s && o.label === s.label));
+  for (const s of dup) s.label = `${s.label} (${s.where})`;
+  series.forEach(s => { delete s.auto; delete s.where; });
   return {series,warns};
 }

@@ -197,5 +197,48 @@ export function axisPickRange(rows, f, chosen, selRows) {
   return { r0, r1, c0: cols[0], c1: cols.at(-1), cols, header: prev.header };
 }
 
-// ファイルの行の並びから、グラフに使う表を作る(範囲を選んでいればその範囲、なければ上から skip 行を飛ばす)
-export const buildTable = (rows, f) => f.range ? tableFromRange(rows, f.range) : clean(rows.slice(f.skip || 0));
+// ファイルの行の並びから、グラフに使う表を作る
+// (軸ごとに範囲を選んでいればそれ、範囲を選んでいればその範囲、なければ上から skip 行を飛ばす)
+export const buildTable = (rows, f) => f.pair ? pairTable(rows, f.pair) : f.range ? tableFromRange(rows, f.range) : clean(rows.slice(f.skip || 0));
+
+// ---------------------------------------------------------------- 軸ごとに選んだ範囲
+// pair = { x: {r0,r1,c0,c1}, y: {r0,r1,c0,c1}, header }。X は 1 列か 1 行。
+// X が縦(1 列)なら Y の列ごと、横(1 行)なら Y の行ごとに 1 つの系列になる。値は先頭から順に組にする。
+export const areaLabel = a => {
+  const p = (r, c) => `${colLetter(c)}${r + 1}`;
+  return a.r0 === a.r1 && a.c0 === a.c1 ? p(a.r0, a.c0) : `${p(a.r0, a.c0)}:${p(a.r1, a.c1)}`;
+};
+export const pairLabel = pair => `X ${areaLabel(pair.x)} ・ Y ${areaLabel(pair.y)}`;
+export const pairVertical = x => x.c0 === x.c1;
+// まちがった選び方なら、そのわけを返す(よければ "")
+export function pairProblem(pair) {
+  const { x, y } = pair || {};
+  if (!x) return "横軸 X の範囲を選んでください";
+  if (x.c0 !== x.c1 && x.r0 !== x.r1) return "横軸 X は 1 列(縦に並んだ範囲)か 1 行(横に並んだ範囲)で選んでください";
+  if (x.c0 === x.c1 && x.r0 === x.r1) return "横軸 X は 2 つ以上のセルを選んでください";
+  if (!y) return "縦軸 Y の範囲を選んでください";
+  return "";
+}
+// 範囲の先頭のセルが文字なら、名前として使うとみなす
+export function guessPairHeader(rows, x) {
+  const v = rows[x.r0]?.[x.c0];
+  return !blank(v) && !Number.isFinite(toNumber(v));
+}
+export function pairTable(rows, pair) {
+  const { x, y, header } = pair, vertical = pairVertical(x);
+  const seq = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const line = (a, k) => vertical ? seq(a.r0, a.r1).map(r => rows[r]?.[a.c0 + k]) : seq(a.c0, a.c1).map(c => rows[a.r0 + k]?.[c]);
+  const ny = vertical ? y.c1 - y.c0 + 1 : y.r1 - y.r0 + 1;
+  const lines = [line(x, 0), ...Array.from({ length: ny }, (_, k) => line(y, k))];
+  const fallback = j => j === 0 ? (vertical ? `列${colLetter(x.c0)}` : `行${x.r0 + 1}`) : vertical ? `列${colLetter(y.c0 + j - 1)}` : `行${y.r0 + j}`;
+  const seen = {};
+  const columns = lines.map((l, j) => {
+    const name = header && !blank(l[0]) ? String(l[0]).trim() : fallback(j);
+    if (seen[name] == null) { seen[name] = 0; return name; }
+    return `${name}.${++seen[name]}`;
+  });
+  const values = lines.map(l => (header ? l.slice(1) : l).map(v => { const n = toNumber(v); return blank(v) || !Number.isFinite(n) ? null : n; }));
+  const n = Math.max(0, ...values.map(v => v.length));
+  const body = Array.from({ length: n }, (_, i) => values.map(v => v[i] ?? null)).filter(r => r.some(v => v != null));
+  return { columns, rows: body, numeric: values.map(v => v.some(Number.isFinite)) };
+}

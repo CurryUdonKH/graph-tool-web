@@ -2,7 +2,7 @@
 // ファイルの読み込み・自動保存・書き出しなどは datapage.js
 
 import * as store from "../store.js";
-import { numericColumns, rangeLabel } from "./data.js";
+import { numericColumns, rangeLabel, areaLabel } from "./data.js";
 import { computeScatterSeries, seriesXRef } from "./series.mjs";
 import { buildTheorySeries } from "./theory.mjs";
 import { buildPlot, dataRange, COLORS, MARKERS } from "./plot.js";
@@ -104,6 +104,23 @@ function draw(page, series, warns, info) {
 
 // ---------------------------------------------------------------- 左の設定欄
 
+// 「データを追加」で軸ごとに範囲を選んだデータ:名前・範囲と、選び直す・外すボタンだけを出す
+function pairCard(f, fi, sel, series) {
+  const t = f.table, ys = sel?.ys || [];
+  const where = esc(f.workbookName || f.name) + (f.sheet && (f.sheets || []).length > 1 ? ` [${esc(f.sheet)}]` : "");
+  const names = ys.length ? ys.map(y => {
+    const s = series.find(s => s.file === f.name && s.y === y);
+    return `<span class="pair-y"><span class="swatch" style="background:${s?.color || "var(--muted)"}"></span>${esc(s?.label ?? y)}</span>`;
+  }).join("") : `<span class="pair-y pair-none">縦軸に数値がありません</span>`;
+  return `<section class="card pair-card" data-name="${esc(f.name)}">
+    <div class="pair-card-head"><div class="pair-names">${names}</div>
+      <button type="button" class="series-remove" data-f="${fi}" data-k="remove" aria-label="${esc(f.name)} を外す" title="このデータを外す">×</button></div>
+    <div class="pair-axes"><span><span class="axis-tag">横軸 X</span> ${esc(sel?.x ?? t.columns[0] ?? "")} <small>${areaLabel(f.pair.x)}</small></span>
+      <span><span class="axis-tag">縦軸 Y</span> <small>${areaLabel(f.pair.y)}</small></span></div>
+    <div class="pair-foot"><small class="pair-file" title="${where}">${where}</small><button type="button" class="source-text-button" data-f="${fi}" data-k="pair-edit">範囲を選び直す</button></div>
+  </section>`;
+}
+
 const panels = {
   data(page, series) {
     const st = page.S.st, sources = page.sources();
@@ -113,6 +130,7 @@ const panels = {
     if (!page.fileExpanded && sources.length) page.fileExpanded = new Set(sources.slice(0, 3).map(f => f.name));
     page.sourceOptionsExpanded ||= new Set();
     sources.forEach((f, fi) => {
+      if (f.pair) { h += pairCard(f, fi, st.sel[f.name], series); return; }
       const nums = numericColumns(f.table), sel = st.sel[f.name];
       const ready = Boolean(nums.length && sel);
       const sourceTitle = (f.sheet || f.name) + (f.range ? ` · ${rangeLabel(f.range)}` : "");
@@ -307,6 +325,11 @@ const page = createDataPage({
     const xByY = x === old.x ? Object.fromEntries(Object.entries(old.xByY || {}).filter(([y]) => ys.includes(y))) : {};
     st.sel[f.name] = { ...old, x, ys, xByY };
     (page.fileExpanded ||= new Set()).add(f.name);
+  },
+  // 軸ごとに範囲を選んだデータ:表の 1 列目が横軸、残りの数値の列が縦軸
+  onPairAdded(page, f) {
+    const t = f.table;
+    page.S.st.sel[f.name] = { x: t.columns[0], ys: t.columns.slice(1).filter((_, k) => t.numeric[k + 1]), xByY: {} };
   },
   onFilesAdded(page, names) {
     page.fileExpanded ||= new Set();

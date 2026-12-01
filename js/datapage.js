@@ -5,7 +5,8 @@ import { createSheetSource, createRangeSource } from "./scatter/sheets.mjs";
 // ページごとにちがうところ(系列の作り方・グラフ・設定欄の中身)は cfg で受け取る。
 
 import * as store from "./store.js";
-import { readRows, guessSkip, buildTable, colLetter, rangeLabel, sheetNames, isExcel, toNumber, sheetColumns, axisPickRange } from "./scatter/data.js";
+import { readRows, guessSkip, buildTable, colLetter, rangeLabel, sheetNames, isExcel, toNumber, sheetColumns, axisPickRange, pairLabel } from "./scatter/data.js";
+import { openPairDialog } from "./pairdialog.js";
 import { parseCellRanges, selectArea, selectionTSV, containsCell, selectionAxis } from "./scatter/range.mjs";
 import { dataRange } from "./scatter/plot.js";
 import { primsMarkup } from "./prims.js";
@@ -65,7 +66,7 @@ export function createDataPage(cfg) {
   const axisValues = (series, a) => cfg.axisValues ? cfg.axisValues(page, series, a) : series.flatMap(s => a === "x" ? s.xs : s.ys);
   // ファイルの中身(行の並び)。保存はせず、使うときに読み直す
   const rowsOf = async f => f._rows || (f._rows = await readRows(f, f.sheet));
-  const sigOf = name => JSON.stringify([name, page.S.st, page.S.files.map(f => [f.name, f.sheet, f.skip, f.range, f.table])]);
+  const sigOf = name => JSON.stringify([name, page.S.st, page.S.files.map(f => [f.name, f.sheet, f.skip, f.range, f.pair, f.table])]);
 
   // ---------------------------------------------------------------- 描く
   page.renderPlot = () => {
@@ -113,7 +114,7 @@ export function createDataPage(cfg) {
   };
 
   // 読み込みの欄と、ファイルごとの ⚙(シート・飛ばす行数・取り外し)
-  page.dropHTML = () => `<button type="button" id="drop" class="${sources().length ? "drop-compact" : ""}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 2h8v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M12 11v6m-3-3h6"/></svg><span class="drop-copy"><strong>ファイルを追加</strong>${sources().length ? "" : "<span>Excel / CSV をドロップ・複数可</span>"}</span></button>` + libraryHTML();
+  page.dropHTML = () => `<button type="button" id="drop" class="btn primary add-data"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>データを追加</button>${sources().length ? "" : `<p class="sub add-data-note">Excel / CSV を開き、横軸 X と縦軸 Y の範囲を表の上で囲んで追加します。ファイルをこの画面にドロップしても始められます。</p>`}`;
 
   // ---------------------------------------------------------------- ほかのグラフ・図で読み込んだファイルを使う
   // (手元版では、読み込んだファイルをどの画面でも使えた。その代わり)
@@ -130,27 +131,56 @@ export function createDataPage(cfg) {
     }
     page.library = lib;
   }
-  function libraryHTML() {
-    const mine = new Set(page.S.files.map(fileKey));
-    const lib = page.library.filter(f => !mine.has(fileKey(f)));
-    if (!lib.length) return "";
-    return `<details class="gear lib"><summary>読み込み済みのファイルから追加 (${lib.length})</summary><div>
-      <select id="lib_pick" style="width:100%">${lib.map((f, i) => `<option value="${i}">${esc(f.name)}(${esc(f.from)})</option>`).join("")}</select>
-      <button class="btn wide" id="lib_use" style="margin-top:6px">このファイルを使う</button>
-      <div class="sub" style="margin-top:4px">ファイルを選び直さなくても、前に読み込んだものをそのまま使えます(表で直した所もそのまま)。</div></div></details>`;
+  // 「データを追加」のウィンドウで選べるファイル:このグラフのファイル、ほかのグラフで読み込んだファイル、今開いたファイル
+  page.openedBooks = [];
+  const bookKey = f => `${f.workbookName || f.name}|${f.raw ? f.raw.byteLength : 0}`;
+  function bookChoices() {
+    const out = [], seen = new Set();
+    const add = (f, from) => {
+      const k = bookKey(f);
+      if (!f.raw || seen.has(k)) return;
+      seen.add(k);
+      const item = { name: f.workbookName || f.name, workbookName: f.workbookName || f.name, excel: f.excel, raw: f.raw, sheets: f.sheets || [] };
+      out.push({ key: k, label: (f.workbookName || f.name) + (from ? `(${from})` : ""), item });
+    };
+    page.openedBooks.forEach(f => add(f));
+    page.S.files.forEach(f => add(f));
+    page.library.forEach(f => add(f, f.from));
+    return out;
   }
-  function useLibrary(i) {
-    const mine = new Set(page.S.files.map(fileKey));
-    const f = page.library.filter(x => !mine.has(fileKey(x)))[i];
-    if (!f) return;
-    let name = f.name, n = 2;
-    while (page.S.files.some(x => x.name === name)) name = `${stem(f.name)} (${n++})${f.name.match(/\.[^.]+$/)?.[0] || ""}`;
-    const item = { name, workbookName: f.workbookName || f.name, excel: f.excel, raw: f.raw, sheet: f.sheet, skip: f.skip, range: f.range || null, sheets: f.sheets || [], table: clone(f.table) };
-    page.S.files.push(item);
-    if (cfg.onFilesAdded) cfg.onFilesAdded(page, [name]);
-    toast(`📁 「${name}」を使います`);
+  async function openBook(file) {
+    if (!/\.(xlsx|xlsm|xls|csv|txt|tsv)$/i.test(file.name)) throw new Error(`「${file.name}」は Excel / CSV ではないようです`);
+    const item = { name: file.name, workbookName: file.name, excel: isExcel(file.name), raw: await file.arrayBuffer() };
+    item.sheets = await sheetNames(item);
+    page.openedBooks.unshift(item);
+    return { key: bookKey(item), label: item.name, item };
+  }
+  // 軸ごとに範囲を選んで、データを追加する(edit を渡すと、そのデータの範囲を選び直す)
+  page.openAddData = async ({ pick = null, edit = null } = {}) => {
+    const books = bookChoices();
+    const res = await openPairDialog({
+      books, pick, readRows, openFile: openBook,
+      initial: edit ? { bookKey: bookKey(edit), sheet: edit.sheet, pair: edit.pair } : null,
+      title: edit ? "範囲を選び直す" : "データを追加", okLabel: edit ? "この範囲にする" : "追加",
+    });
+    if (!res) return;
+    const { item, sheet, pair, rows } = res;
+    let f = edit && page.S.files.includes(edit) ? edit : null;
+    if (f) Object.assign(f, { workbookName: item.workbookName, excel: item.excel, raw: item.raw, sheets: item.sheets || [], sheet, pair, range: null, skip: 0, _rows: rows });
+    else {
+      const base = stem(item.workbookName) + (sheet && (item.sheets || []).length > 1 ? ` [${sheet}]` : "");
+      let name = `${base} ${pairLabel(pair)}`, n = 2;
+      while (page.S.files.some(x => x.name === name)) name = `${base} ${pairLabel(pair)} (${n++})`;
+      f = { name, workbookName: item.workbookName, excel: item.excel, raw: item.raw, sheet, sheets: item.sheets || [], skip: 0, range: null, pair, _rows: rows };
+      page.S.files.push(f);
+    }
+    f.table = buildTable(rows, f);
+    if (cfg.onPairAdded) cfg.onPairAdded(page, f);
+    if (!edit && cfg.onFilesAdded) cfg.onFilesAdded(page, [f.name]);
+    toast(edit ? "範囲を選び直しました" : `「${f.table.columns.slice(1).join("」「")}」を追加しました`);
+    page.tab = "data";
     page.changed(true);
-  }
+  };
   const hasOtherSheets = f => f.excel && (f.sheets || []).some(sheet => sheet !== f.sheet);
   page.sheetPickerHTML = (f, fi) => hasOtherSheets(f)
     ? `<label class="fld2 source-sheet-picker"><span>使用するシート</span><select data-f="${fi}" data-k="sheet">${opts(f.sheets.map(s => [s, s]), f.sheet)}</select></label>`
@@ -169,8 +199,8 @@ export function createDataPage(cfg) {
 
   function bindFiles(body) {
     const drop = $("drop");
-    if (drop) drop.onclick = () => $("f_data").click();
-    if ($("lib_use")) $("lib_use").onclick = () => useLibrary(+$("lib_pick").value);
+    if (drop) drop.onclick = () => page.openAddData();
+    body.querySelectorAll("[data-k=pair-edit]").forEach(n => n.addEventListener("click", e => page.openAddData({ edit: page.S.files[+e.currentTarget.dataset.f] })));
     body.querySelectorAll("[data-k=sheet-add-pick]").forEach(pick => pick.addEventListener("change", () => {
       body.querySelector(`[data-k="sheet-add"][data-f="${pick.dataset.f}"]`).disabled = !pick.value;
     }));
@@ -347,7 +377,7 @@ export function createDataPage(cfg) {
     const nc = Math.max(1, ...rows.slice(0, nr).map(r => (r || []).length));
     const cell = v => v == null ? "" : esc(v);
     // 今グラフに使っている横軸・縦軸の列に、見出しで X / Y の印をつける
-    const axisNow = cfg.rawAxis && !addingRange ? cfg.rawAxis(page, f) : null, mark = {};
+    const axisNow = cfg.rawAxis && !addingRange && !f.pair ? cfg.rawAxis(page, f) : null, mark = {};
     if (axisNow) for (const { c, name } of sheetColumns(rows, f)) {
       if (name === axisNow.x) mark[c] = "X";
       else if (axisNow.ys.includes(name)) mark[c] = "Y";
@@ -374,7 +404,7 @@ export function createDataPage(cfg) {
 
     // 色をつける:使っている範囲(緑の枠)と、選んでいる範囲(青)
     const paint = () => {
-      const used = f.range || null;
+      const used = f.pair ? { areas: [f.pair.x, f.pair.y] } : f.range || null;
       grid.querySelectorAll("td[data-r]").forEach(td => {
         const r = +td.dataset.r, c = +td.dataset.c;
         td.classList.toggle("sel", containsCell(sel, r, c));
@@ -510,7 +540,7 @@ export function createDataPage(cfg) {
   // 列の名前が変わっても、横軸・縦軸は同じシートの列のままにする
   async function setHeader(f, header) {
     if (sel) sel.header = header;
-    if (addingRange) return;      // 別範囲を追加している途中は、選んでいる範囲だけに効かせる
+    if (addingRange || f.pair) return;  // 別範囲の追加中と、軸ごとに選んだデータは、選んでいる範囲だけに効かせる
     const originalState = page.S;
     const rows = await rowsOf(f);
     if (page.S !== originalState || !page.S.files.includes(f)) return;
@@ -577,7 +607,7 @@ export function createDataPage(cfg) {
       page.S.files.push(target);
       page.dataTab = page.S.files.length - 1;
     }
-    target.range = range;
+    target.range = range; delete target.pair;
     target.table = buildTable(rows, target);
     const t = target.table;
     if (!t.numeric.some(Boolean)) toast("選んだ範囲に数値の列が見つかりません。範囲や「選んだ最初の行を列の名前にする」を見直してください");
@@ -589,32 +619,15 @@ export function createDataPage(cfg) {
 
   // ---------------------------------------------------------------- ファイルを読み込む
   async function addFiles(list) {
-    const added = [], notes = [], S = page.S;
+    let first = null;
     for (const file of list) {
-      if (!/\.(xlsx|xlsm|xls|csv|txt|tsv)$/i.test(file.name)) { toast(`「${file.name}」は Excel / CSV ではないようです`); continue; }
-      let name = file.name, n = 2;
-      while (S.files.some(f => f.name === name)) name = `${stem(file.name)} (${n++}).${file.name.split(".").pop()}`;
-      const item = { name, workbookName: name, excel: isExcel(file.name), raw: await file.arrayBuffer(), sheet: null, skip: 0 };
-      try {
-        item.sheets = await sheetNames(item);
-        item.sheet = item.sheets[0] || null;
-        const rows = item._rows = await readRows(item, item.sheet);
-        item.skip = guessSkip(rows); item.range = null;
-        item.table = buildTable(rows, item);
-        S.files.push(item); added.push(name);
-        if (item.skip) notes.push(`「${name}」は、上の ${item.skip} 行を飛ばして読みました(ファイル設定で変えられます)`);
-      } catch (e) {
+      try { const b = await openBook(file); first ||= b; }
+      catch (e) {
         console.error(e);
         dialog("読み込めませんでした", `<p>「${esc(file.name)}」を読み込めませんでした。</p><p><small>${esc(e.message || e)}</small></p>`);
       }
     }
-    if (added.length) {
-      if (cfg.onFilesAdded) cfg.onFilesAdded(page, added);
-      toast(`📁 ${added.length} 個のファイルを読み込みました`);
-      if (notes.length) setTimeout(() => toast(notes.join(" / ")), 2700);
-      page.tab = "data";
-      page.changed(true);
-    }
+    if (first) await page.openAddData({ pick: first.key });
   }
 
   // ---------------------------------------------------------------- 一覧・開く・保存
@@ -658,7 +671,7 @@ export function createDataPage(cfg) {
     if (!rec) rec = { id: store.newId(), created: now };
     const renamed = rec.name !== name;
     Object.assign(rec, { name, updated: now, state: clone(S.st),
-      files: S.files.map(f => ({ name: f.name, workbookName: f.workbookName || f.name, excel: f.excel, raw: f.raw, sheet: f.sheet, skip: f.skip, range: f.range || null, sheets: f.sheets || [], table: clone(f.table) })) });
+      files: S.files.map(f => ({ name: f.name, workbookName: f.workbookName || f.name, excel: f.excel, raw: f.raw, sheet: f.sheet, skip: f.skip, range: f.range || null, ...(f.pair ? { pair: clone(f.pair) } : {}), sheets: f.sheets || [], table: clone(f.table) })) });
     await cfg.store.put(rec);
     S.id = rec.id; S.seen = now; S.sig = sigOf(name);
     if (document.activeElement !== $("d_name") && $("d_name").value.trim() !== name) $("d_name").value = name;
