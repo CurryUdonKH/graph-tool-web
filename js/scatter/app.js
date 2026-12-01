@@ -300,6 +300,17 @@ const page = createDataPage({
   store: { list: store.listGraphs, get: store.getGraph, put: store.putGraph, del: store.deleteGraph },
   defaultState, computeSeries, draw, panels, bind, axisValues,
   hasContent: page => page.S.files.length > 0 || page.S.st.curves.length > 0,
+  // 「元のファイル」で選んだ列を横軸・縦軸にする
+  rawAxis(page, f) {
+    const sel = page.S.st.sel[f.name];
+    return sel ? { x: sel.x, ys: [...(sel.ys || [])] } : { x: null, ys: [] };
+  },
+  onAxisPick(page, f, { x, ys }) {
+    const st = page.S.st, old = st.sel[f.name] || {};
+    const xByY = x === old.x ? Object.fromEntries(Object.entries(old.xByY || {}).filter(([y]) => ys.includes(y))) : {};
+    st.sel[f.name] = { ...old, x, ys, xByY };
+    (page.fileExpanded ||= new Set()).add(f.name);
+  },
   onFilesAdded(page, names) {
     page.fileExpanded ||= new Set();
     names.forEach(name => page.fileExpanded.add(name));

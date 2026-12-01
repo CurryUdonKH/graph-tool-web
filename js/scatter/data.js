@@ -111,7 +111,9 @@ export function toNumber(v) {
 
 // 空の行・列を消し、1 行目を列の名前にして、ほとんど数値の列を数値の列にする
 // blankName(c) を渡すと、名前のない列も消さずにその名前で残す(範囲を選んだときに使う)
-export function clean(rows, blankName) {
+export const clean = (rows, blankName) => cleanKeep(rows, blankName).table;
+// keep = 表に残した列が、渡した行の何列目だったか
+function cleanKeep(rows, blankName) {
   rows = rows.map(r => (r || []).map(v => blank(v) ? null : v));
   const header = rows[0] || [];
   let body = rows.slice(1).filter(r => r.some(v => v != null));
@@ -138,7 +140,7 @@ export function clean(rows, blankName) {
     body.forEach(r => { if (r[j] != null) { const n = toNumber(r[j]); r[j] = Number.isFinite(n) ? n : null; } });
     return true;
   });
-  return { columns, rows: body, numeric };
+  return { table: { columns, rows: body, numeric }, keep: keep.map(({ c }) => c) };
 }
 
 export const numericColumns = t => t.columns.filter((_, j) => t.numeric[j]);
@@ -163,7 +165,8 @@ export const rangeLabel = r => {
 
 // range = { r0, c0, r1, c1, header, rows?, cols? }。行・列の配列がある場合はその番号だけを使う。
 // 0 から数える。header = 選んだ最初の行を列の名前にするか。
-export function tableFromRange(rows, range) {
+export const tableFromRange = (rows, range) => rangeKeep(rows, range).table;
+function rangeKeep(rows, range) {
   const part = [], selectedRows = selectionAxis(range, "rows"), selectedCols = selectionAxis(range, "cols");
   for (const r of selectedRows) {
     const row = rows[r] || [];
@@ -171,7 +174,27 @@ export function tableFromRange(rows, range) {
   }
   const name = k => `列${colLetter(selectedCols[k])}`;
   if (!range.header) part.unshift(part[0] ? part[0].map((_, k) => name(k)) : []);
-  return clean(part, name);
+  const out = cleanKeep(part, name);
+  return { table: out.table, keep: out.keep.map(k => selectedCols[k]) };
+}
+
+// 表の列が、元のシートの何列目から来たか。[{ c: シートの列番号, name: 表での列の名前 }]
+export function sheetColumns(rows, f) {
+  const { table, keep } = f.range ? rangeKeep(rows, f.range) : cleanKeep(rows.slice(f.skip || 0));
+  return keep.map((c, j) => ({ c, name: table.columns[j] }));
+}
+
+// 元のファイルで選んだ列を、グラフに使う範囲に足す。今使っている行・列はそのまま残す。
+// chosen = 選んだシートの列番号、selRows = 選んだ行番号(列ごと選んだときは全部の行)。
+export function axisPickRange(rows, f, chosen, selRows) {
+  const filled = r => chosen.some(c => !blank(rows[r]?.[c]));
+  const picked = selRows.filter(filled);
+  const prev = f.range
+    ? { r0: f.range.r0, r1: f.range.r1, cols: selectionAxis(f.range, "cols"), header: f.range.header !== false }
+    : { r0: f.skip || 0, r1: rows.length - 1, cols: sheetColumns(rows, f).map(k => k.c), header: true };
+  const cols = [...new Set([...prev.cols, ...chosen])].sort((a, b) => a - b);
+  const r0 = Math.min(prev.r0, picked[0] ?? prev.r0), r1 = Math.max(prev.r1, picked.at(-1) ?? prev.r1);
+  return { r0, r1, c0: cols[0], c1: cols.at(-1), cols, header: prev.header };
 }
 
 // ファイルの行の並びから、グラフに使う表を作る(範囲を選んでいればその範囲、なければ上から skip 行を飛ばす)

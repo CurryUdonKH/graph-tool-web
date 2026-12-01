@@ -5,8 +5,8 @@ import { createSheetSource, createRangeSource } from "./scatter/sheets.mjs";
 // ページごとにちがうところ(系列の作り方・グラフ・設定欄の中身)は cfg で受け取る。
 
 import * as store from "./store.js";
-import { readRows, guessSkip, buildTable, colLetter, rangeLabel, sheetNames, isExcel, toNumber } from "./scatter/data.js";
-import { parseCellRanges, selectArea, selectionTSV, containsCell } from "./scatter/range.mjs";
+import { readRows, guessSkip, buildTable, colLetter, rangeLabel, sheetNames, isExcel, toNumber, sheetColumns, axisPickRange } from "./scatter/data.js";
+import { parseCellRanges, selectArea, selectionTSV, containsCell, selectionAxis } from "./scatter/range.mjs";
 import { dataRange } from "./scatter/plot.js";
 import { primsMarkup } from "./prims.js";
 import { layout, loadFont, onTextReady } from "./text.js";
@@ -346,8 +346,14 @@ export function createDataPage(cfg) {
     const MAXR = 2000, nr = Math.min(rows.length, MAXR);
     const nc = Math.max(1, ...rows.slice(0, nr).map(r => (r || []).length));
     const cell = v => v == null ? "" : esc(v);
+    // 今グラフに使っている横軸・縦軸の列に、見出しで X / Y の印をつける
+    const axisNow = cfg.rawAxis && !addingRange ? cfg.rawAxis(page, f) : null, mark = {};
+    if (axisNow) for (const { c, name } of sheetColumns(rows, f)) {
+      if (name === axisNow.x) mark[c] = "X";
+      else if (axisNow.ys.includes(name)) mark[c] = "Y";
+    }
     let h = `<div class="rawbar" id="rawbar"></div>
-      <div class="scroll raw"><table class="tbl rawgrid" id="rawgrid" role="grid" tabindex="0" aria-label="元のシート。矢印キーで移動、Shiftで範囲選択"><tr><th class="corner"><button type="button" class="raw-all" aria-label="シート全体を選択">◢</button></th>${Array.from({ length: nc }, (_, c) => `<th class="ch" scope="col"><button type="button" class="raw-header" data-col="${c}" aria-label="列 ${colLetter(c)}">${colLetter(c)}</button></th>`).join("")}</tr>`;
+      <div class="scroll raw"><table class="tbl rawgrid" id="rawgrid" role="grid" tabindex="0" aria-label="元のシート。矢印キーで移動、Shiftで範囲選択"><tr><th class="corner"><button type="button" class="raw-all" aria-label="シート全体を選択">◢</button></th>${Array.from({ length: nc }, (_, c) => `<th class="ch" scope="col"><button type="button" class="raw-header" data-col="${c}" aria-label="列 ${colLetter(c)}${mark[c] ? (mark[c] === "X" ? "(横軸)" : "(縦軸)") : ""}">${colLetter(c)}${mark[c] ? ` <span class="axis-mark">${mark[c]}</span>` : ""}</button></th>`).join("")}</tr>`;
     for (let r = 0; r < nr; r++) {
       const row = rows[r] || [];
       h += `<tr><th class="rn" scope="row"><button type="button" class="raw-header" data-row="${r}" aria-label="行 ${r + 1}">${r + 1}</button></th>` + Array.from({ length: nc }, (_, c) => `<td role="gridcell" id="raw-cell-${r}-${c}" data-r="${r}" data-c="${c}">${cell(row[c])}</td>`).join("") + `</tr>`;
@@ -393,6 +399,9 @@ export function createDataPage(cfg) {
           <button class="btn" id="raw_select">範囲を選択</button><span id="raw_address_error" role="status"></span></div>
         <div class="row" style="margin-top:6px"><label class="ck"><input type="checkbox" id="raw_multi" ${addSelection ? "checked" : ""}>追加選択（キー不要）</label>選んだ範囲:${n}${sel?.areas?.length > 1 ? `<span class="sub">選んでいないセルは空欄として扱います</span>` : ""}
           <label class="ck" style="margin-left:8px"><input type="checkbox" id="raw_head" ${!sel || sel.header !== false ? "checked" : ""}>選んだ最初の行を列の名前にする</label></div>
+        ${axisNow ? `<div class="row raw-axis" style="margin-top:6px"><span>グラフの軸:横軸 X <b>${axisNow.x ? esc(axisNow.x) : "未選択"}</b> ・ 縦軸 Y <b>${axisNow.ys.length ? axisNow.ys.map(esc).join("、") : "未選択"}</b></span>
+          <button class="btn" id="raw_x" ${sel ? "" : "disabled"} title="選んだ列(1 列)を横軸にします">選んだ列を横軸 X にする</button>
+          <button class="btn" id="raw_y" ${sel ? "" : "disabled"} title="選んだ列を縦軸にします。⌘ / Ctrl を押しながら選ぶと、いくつも選べます">選んだ列を縦軸 Y にする</button></div>` : ""}
         <div class="row" style="margin-top:6px">
           <button class="btn" id="raw_copy" ${sel ? "" : "disabled"}>選択範囲をコピー</button>
           ${!addingRange ? `<button class="btn primary" id="raw_use" ${sel ? "" : "disabled"}>この範囲をグラフに使う</button>` : ""}
@@ -413,6 +422,8 @@ export function createDataPage(cfg) {
       $("raw_select").onclick = selectAddress;
       $("raw_address").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); selectAddress(); } };
       $("raw_copy").onclick = copySelection;
+      if ($("raw_x")) $("raw_x").onclick = () => pickAxis(f, "x");
+      if ($("raw_y")) $("raw_y").onclick = () => pickAxis(f, "y");
       if ($("raw_use")) $("raw_use").onclick = () => useRange(f, false);
       if ($("raw_cancel")) $("raw_cancel").onclick = () => showRaw(f);
       $("raw_add").onclick = () => useRange(f, true);
@@ -493,6 +504,36 @@ export function createDataPage(cfg) {
       toast("選択範囲をコピーしました");
     });
     paint();
+  }
+
+  // 元のファイルで選んだ列を、横軸・縦軸にする。今の表にない列なら、使う範囲を広げて足す
+  async function pickAxis(f, role) {
+    if (!sel || !cfg.rawAxis) return;
+    const originalState = page.S;
+    const rows = await rowsOf(f);
+    if (page.S !== originalState || !page.S.files.includes(f)) return;
+    const chosen = selectionAxis(sel, "cols");
+    let map = sheetColumns(rows, f);
+    if (chosen.some(c => !map.some(k => k.c === c))) {
+      f.range = axisPickRange(rows, f, chosen, selectionAxis(sel, "rows"));
+      f.table = buildTable(rows, f);
+      map = sheetColumns(rows, f);
+    }
+    const t = f.table, isNum = name => t.numeric[t.columns.indexOf(name)];
+    const names = chosen.map(c => map.find(k => k.c === c)?.name).filter(Boolean);
+    const nums = names.filter(isNum);
+    const now = cfg.rawAxis(page, f);
+    const done = msg => { toast(msg); page.changed(true); };
+    if (!nums.length) return done(`選んだ列(${chosen.map(colLetter).join("、")})に数値が見つかりません。列の名前の行と数値が入った列を選んでください`);
+    if (role === "x") {
+      cfg.onAxisPick(page, f, { x: nums[0], ys: now.ys.filter(y => y !== nums[0] && isNum(y)) });
+      return done(`横軸を「${nums[0]}」にしました${nums.length > 1 ? "(いくつか選んだときは左の 1 列だけを使います)" : ""}`);
+    }
+    if (!now.x || !isNum(now.x)) return done("先に横軸 X にする列を選んでください");
+    const ys = nums.filter(y => y !== now.x);
+    if (!ys.length) return done(`「${now.x}」は横軸に使っています。縦軸にはほかの列を選んでください`);
+    cfg.onAxisPick(page, f, { x: now.x, ys });
+    done(`縦軸を「${ys.join("」「")}」にしました`);
   }
 
   // 選んだ範囲を使う(asNew = true なら、同じファイルの別のデータとして足す)
