@@ -117,7 +117,7 @@ const panels = {
       const ready = Boolean(nums.length && sel);
       const sourceTitle = (f.sheet || f.name) + (f.range ? ` · ${rangeLabel(f.range)}` : "");
       const originalName = f.workbookName || f.name;
-      const openRange = `<button type="button" class="${ready ? "source-text-button" : "btn primary source-recovery-button"}" data-f="${fi}" data-k="showraw">表・範囲を選ぶ</button>`;
+      const openRange = `<button type="button" class="${ready ? "btn source-open-raw" : "btn primary source-recovery-button"}" data-f="${fi}" data-k="showraw" title="元のファイルを開き、使う範囲や軸の列を選びます">表・範囲を選ぶ</button>`;
       const removeButton = `<button type="button" class="source-text-button source-remove" data-f="${fi}" data-k="remove">このデータを取り外す</button>`;
       h += `<details class="card file-card" data-name="${esc(f.name)}" ${page.fileExpanded?.has(f.name) ? "open" : ""}>
         <summary><span class="source-title"><span class="file-name" title="${esc(sourceTitle)}">${esc(sourceTitle)}</span>${f.sheet ? `<small title="${esc(originalName)}">${esc(originalName)}</small>` : ""}</span>
@@ -128,29 +128,36 @@ const panels = {
         ${page.sheetPickerHTML(f, fi)}
       </div>`;
       else {
-        for (const y of sel.ys) {
-          const ref = seriesXRef(sel, y), value = ref ? JSON.stringify([ref.source, ref.column]) : "";
-          const available = !ref || sources.some(src => src.name === ref.source && numericColumns(src.table).includes(ref.column));
-          const plotted = series.find(s => s.file === f.name && s.y === y);
-          h += `<section class="series-pair"><div class="series-pair-heading"><span class="swatch" style="background:${plotted?.color || 'var(--muted)'}"></span><span class="axis-tag">縦軸 Y</span><strong title="${esc(y)}">${esc(y)}</strong><button type="button" class="series-remove" data-f="${fi}" data-k="series-remove" data-y="${esc(y)}" aria-label="${esc(f.name)} / ${esc(y)} をグラフから外す" title="この系列を外す">×</button></div>`;
-          h += `<label class="series-x-field"><span class="axis-tag">横軸 X</span><select data-f="${fi}" data-k="series-x" data-y="${esc(y)}" aria-label="${esc(f.name)} / ${esc(y)} の横軸">`;
-          h += `<option value="" ${!ref ? "selected" : ""}>${esc(sel.x)}（基本）</option>`;
-          if (!available) h += `<option value="${esc(value)}" selected>見つかりません：${esc(ref.source)} / ${esc(ref.column)}</option>`;
-          for (const src of sources) {
-            const cols = numericColumns(src.table);
-            if (!cols.length) continue;
-            h += `<optgroup label="${esc(src.name)}">${opts(cols.map(c => [JSON.stringify([src.name,c]), `${c}（${src === f ? 'このデータ' : src.sheet || src.name}）`]), value)}</optgroup>`;
-          }
-          h += `</select></label>${ref && ref.source !== f.name ? `<small class="series-origin" title="${esc(ref.source)}">参照元：${esc(ref.source)}</small>` : ""}</section>`;
+        // 横軸は 1 つ選ぶ、縦軸はチェックした列を描く。系列ごとの横軸は、必要なときだけ開く
+        h += `<div class="axis-pick"><label class="axis-pick-x"><span class="axis-tag">横軸 X</span><select data-f="${fi}" data-k="x" aria-label="${esc(f.name)}の横軸">${opts(nums.map(c => [c,c]), sel.x)}</select></label>
+          <fieldset class="axis-pick-y"><legend><span class="axis-tag">縦軸 Y</span><span class="sub">チェックした列を描きます</span></legend>`;
+        for (const c of nums) {
+          const on = sel.ys.includes(c), isX = c === sel.x && !on;
+          const plotted = on && series.find(s => s.file === f.name && s.y === c);
+          h += `<label class="y-opt${isX ? " is-x" : ""}"><input type="checkbox" data-f="${fi}" data-k="y-toggle" value="${esc(c)}" ${on ? "checked" : ""} ${isX ? "disabled" : ""}>`
+            + `<span class="swatch" style="background:${plotted?.color || "transparent"}"></span><span class="y-name" title="${esc(c)}">${esc(c)}</span>${isX ? `<small>横軸に使用中</small>` : ""}</label>`;
         }
-        const remaining = nums.filter(c => !sel.ys.includes(c));
-        if (remaining.length) h += `<div class="series-add">
-          <label for="series-pick-${fi}">系列を追加</label>
-          <div class="series-add-row"><select id="series-pick-${fi}" data-f="${fi}" data-k="series-add-pick" aria-label="${esc(f.name)}で追加する縦軸"><option value="">縦軸の列を選ぶ</option>${opts(remaining.map(c => [c,c]), "")}</select>
-          <button type="button" class="btn primary" data-f="${fi}" data-k="series-add" disabled>追加</button></div>
-        </div>`;
+        h += `</fieldset>`;
+        const custom = sel.ys.some(y => seriesXRef(sel, y));
+        if (sel.ys.length) {
+          h += `<details class="gear series-x-more" data-name="${esc(f.name)}" ${custom || page.seriesXExpanded?.has(f.name) ? "open" : ""}><summary>系列ごとに横軸を変える${custom ? "(変更あり)" : ""}</summary>`;
+          for (const y of sel.ys) {
+            const ref = seriesXRef(sel, y), value = ref ? JSON.stringify([ref.source, ref.column]) : "";
+            const available = !ref || sources.some(src => src.name === ref.source && numericColumns(src.table).includes(ref.column));
+            h += `<label class="series-x-field"><span class="y-name" title="${esc(y)}">${esc(y)}</span><select data-f="${fi}" data-k="series-x" data-y="${esc(y)}" aria-label="${esc(f.name)} / ${esc(y)} の横軸">`;
+            h += `<option value="" ${!ref ? "selected" : ""}>共通の横軸(${esc(sel.x)})</option>`;
+            if (!available) h += `<option value="${esc(value)}" selected>見つかりません：${esc(ref.source)} / ${esc(ref.column)}</option>`;
+            for (const src of sources) {
+              const cols = numericColumns(src.table);
+              if (!cols.length) continue;
+              h += `<optgroup label="${esc(src === f ? "このデータ" : src.sheet || src.name)}">${opts(cols.map(c => [JSON.stringify([src.name,c]), c]), value)}</optgroup>`;
+            }
+            h += `</select></label>`;
+          }
+          h += `</details>`;
+        }
+        h += `</div>`;
       }
-      const axisSettings = ready ? `<label class="fld2"><span>共通の横軸</span><select data-f="${fi}" data-k="x">${opts(nums.map(c => [c,c]), sel.x)}</select></label>` : "";
       h += `<div class="source-secondary">${ready ? openRange : ""}
         <details class="gear source-options" data-name="${esc(f.name)}" ${page.sourceOptionsExpanded.has(f.name) ? "open" : ""}>
           <summary>データの設定</summary><div class="source-options-body">
@@ -158,10 +165,9 @@ const panels = {
               <button type="button" class="btn" data-f="${fi}" data-k="range-add">${f.excel ? "同じシート" : "同じファイル"}の別範囲を追加</button>
               ${page.addSheetHTML(f, fi)}
             </fieldset>` : ""}
-            <fieldset><legend>読み込み・横軸</legend>
+            <fieldset><legend>読み込み</legend>
               ${ready ? page.sheetPickerHTML(f, fi) : ""}
               ${page.sourceReadingHTML(f, fi)}
-              ${axisSettings}
             </fieldset>
             ${ready ? removeButton : ""}
           </div>
@@ -230,26 +236,17 @@ function bind(page, tab, body) {
     });
     rememberDisclosure(".file-card", page.fileExpanded);
     rememberDisclosure(".source-options", page.sourceOptionsExpanded);
-    on("[data-k=series-add-pick]", "change", e => {
-      body.querySelector(`[data-k="series-add"][data-f="${e.target.dataset.f}"]`).disabled = !e.target.value;
-    });
-    on("[data-k=series-add], [data-k=series-remove]", "click", e => {
-      const t = e.currentTarget, f = page.sources()[+t.dataset.f], sel = st.sel[f.name];
-      let addedY = null;
-      if (t.dataset.k === "series-remove") sel.ys = sel.ys.filter(y => y !== t.dataset.y);
-      else {
-        const y = body.querySelector(`[data-k="series-add-pick"][data-f="${t.dataset.f}"]`).value;
-        if (!y || sel.ys.includes(y)) return;
-        // 基本の横軸と同じ列も、独立した系列として追加できる。
-        if (y === sel.x && !seriesXRef(sel, y)) sel.xByY = {...sel.xByY, [y]: {source: f.name, column: sel.x}};
+    rememberDisclosure(".series-x-more", page.seriesXExpanded ||= new Set());
+    on("[data-k=y-toggle]", "change", e => {
+      const t = e.target, f = page.sources()[+t.dataset.f], sel = st.sel[f.name], y = t.value;
+      if (!t.checked) sel.ys = sel.ys.filter(c => c !== y);
+      else if (!sel.ys.includes(y)) {
         sel.ys.push(y);
-        addedY = y;
         const nums = numericColumns(f.table);
         sel.ys.sort((a, b) => nums.indexOf(a) - nums.indexOf(b));
       }
       page.changed(true);
-      const focusTarget = addedY === null ? body.querySelector(`[data-k="series-add-pick"][data-f="${t.dataset.f}"]`) : [...body.querySelectorAll('[data-k="series-x"]')].find(n => n.dataset.f === t.dataset.f && n.dataset.y === addedY);
-      focusTarget?.focus();
+      [...body.querySelectorAll('[data-k="y-toggle"]')].find(n => n.dataset.f === t.dataset.f && n.value === y)?.focus();
     });
     on("[data-k=series-x]", "change", e => {
       const t = e.target, f = page.sources()[+t.dataset.f], sel = st.sel[f.name];
