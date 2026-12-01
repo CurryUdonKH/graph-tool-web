@@ -409,7 +409,7 @@ export function createDataPage(cfg) {
           ${addingRange ? `<button class="btn" id="raw_cancel">追加をやめる</button>` : ""}
           ${f.range && !addingRange ? `<button class="btn" id="raw_auto">自動に戻す</button>` : ""}</div>`;
       $("raw_multi").onchange = e => { addSelection = e.target.checked; };
-      $("raw_head").onchange = e => { if (sel) sel.header = e.target.checked; };
+      $("raw_head").onchange = e => setHeader(f, e.target.checked);
       const selectAddress = () => {
         try {
           const q = parseCellRanges($("raw_address").value, rows);
@@ -504,6 +504,32 @@ export function createDataPage(cfg) {
       toast("選択範囲をコピーしました");
     });
     paint();
+  }
+
+  // 「選んだ最初の行を列の名前にする」を切りかえたら、今使っている範囲にもすぐ反映する。
+  // 列の名前が変わっても、横軸・縦軸は同じシートの列のままにする
+  async function setHeader(f, header) {
+    if (sel) sel.header = header;
+    if (addingRange) return;      // 別範囲を追加している途中は、選んでいる範囲だけに効かせる
+    const originalState = page.S;
+    const rows = await rowsOf(f);
+    if (page.S !== originalState || !page.S.files.includes(f)) return;
+    const before = sheetColumns(rows, f), now = cfg.rawAxis?.(page, f);
+    const colOf = name => before.find(k => k.name === name)?.c;
+    const axis = now && { x: colOf(now.x), ys: now.ys.map(colOf) };
+    if (f.range) f.range = { ...f.range, header };
+    else {                        // 自動の読み方のときは、今読んでいる行と列を範囲にする
+      const nc = Math.max(1, ...rows.map(r => (r || []).length));
+      f.range = { r0: Math.min(f.skip || 0, Math.max(0, rows.length - 1)), r1: Math.max(0, rows.length - 1), c0: 0, c1: nc - 1, header };
+    }
+    f.table = buildTable(rows, f);
+    if (axis) {
+      const after = sheetColumns(rows, f), nameOf = c => after.find(k => k.c === c)?.name;
+      const x = nameOf(axis.x), ys = axis.ys.map(nameOf).filter(Boolean);
+      if (x) cfg.onAxisPick(page, f, { x, ys: ys.filter(y => y !== x) });
+    }
+    toast(header ? "選んだ最初の行を列の名前にしました" : "最初の行もデータとして使います(列の名前は「列A」のようになります)");
+    page.changed(true);
   }
 
   // 元のファイルで選んだ列を、横軸・縦軸にする。今の表にない列なら、使う範囲を広げて足す
