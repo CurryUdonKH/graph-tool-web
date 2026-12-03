@@ -3,7 +3,7 @@
 
 import * as store from "../store.js";
 import { numericColumns, rangeLabel, areaLabel } from "./data.js";
-import { computeScatterSeries, seriesXRef } from "./series.mjs";
+import { computeScatterSeries, seriesXRef, orderSeries } from "./series.mjs";
 import { buildTheorySeries } from "./theory.mjs";
 import { buildPlot, dataRange, COLORS, MARKERS } from "./plot.js";
 import { regressSeries, regressionEquation } from "./regression.mjs";
@@ -25,7 +25,7 @@ function computeSeries(page) {
   const vals = axisValues(page, series, "x"), st = page.S.st;
   const range = axisOpt(st.axes.x, vals, [], "横軸").range || dataRange(vals, st.axes.x.log);
   const theory = buildTheorySeries(st.curves, {range, xLog:st.axes.x.log, yLog:st.axes.y.log});
-  return { series:[...series, ...theory.series], warns:[...warns, ...theory.warns] };
+  return { series: orderSeries([...series, ...theory.series], st.legendOrder), warns:[...warns, ...theory.warns] };
 }
 function axisValues(page, series, axis) {
   if (axis === "y") return series.flatMap(s => s.ys);
@@ -218,10 +218,18 @@ const panels = {
       <label class="fld2"><span>縦軸のラベル</span><input type="text" id="p_ylabel" value="${esc(st.ylabel ?? (measured.length ? autoYLabel(measured) : "y"))}"></label>
       <label class="fld2"><span>タイトル(なしでもよい)</span><input type="text" id="p_title" value="${esc(st.title)}"></label>`;
     if (series.length > 1 || series.some(s => s.kind === "theory")) h += `<label class="fld2"><span>凡例の位置</span><select id="p_legend_position">${opts([["top-right", "右上に固定"], ["top-left", "左上に固定"], ["bottom-right", "右下に固定"], ["bottom-left", "左下に固定"], ["top-center", "上中央に固定"], ["bottom-center", "下中央に固定"], ["auto", "自動（点を避ける）"]], st.legendPosition)}</select></label>`;
-    h += `<div class="fld2"><span>凡例の名前${series.length === 1 && !series.some(s => s.kind === "theory") ? "(系列が 1 つのときは凡例を出しません)" : ""}</span>`;
-    for (const s of measured)
-      h += `<label class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span class="swatch" style="background:${s.color}"></span>
-        <input type="text" style="flex:1" data-label="${esc(JSON.stringify(s.key))}" value="${esc(s.label)}" title="${esc(s.file)} / ${esc(s.y)}"></label>`;
+    const many = series.length > 1;
+    h += `<div class="fld2 legend-list"><span>凡例の名前と並び順${series.length === 1 && !series.some(s => s.kind === "theory") ? "(系列が 1 つのときは凡例を出しません)" : ""}</span>`;
+    series.forEach((s, i) => {
+      const key = esc(JSON.stringify(s.key));
+      const name = s.kind === "theory"
+        ? `<span class="legend-fixed" title="理論曲線の名前は「理論曲線」で変更できます">${esc(s.label)}</span>`
+        : `<input type="text" data-label="${key}" value="${esc(s.label)}" title="${esc(s.file)} / ${esc(s.y)}" aria-label="凡例の名前 ${i + 1} 番目">`;
+      h += `<div class="legend-row"><span class="swatch" style="background:${s.color}"></span>${name}`
+        + (many ? `<span class="legend-move"><button type="button" class="btn" data-move="-1" data-key="${key}" ${i === 0 ? "disabled" : ""} aria-label="${esc(s.label)} を上へ" title="凡例で 1 つ上へ">↑</button><button type="button" class="btn" data-move="1" data-key="${key}" ${i === series.length - 1 ? "disabled" : ""} aria-label="${esc(s.label)} を下へ" title="凡例で 1 つ下へ">↓</button></span>` : "")
+        + `</div>`;
+    });
+    if (many && st.legendOrder?.length) h += `<button type="button" class="source-text-button" id="p_legend_reset">元の並び順に戻す</button>`;
     return h + `${series.some(s => s.kind === "theory") ? `<p class="sub">理論曲線の名前は「理論曲線」で変更できます。</p>` : ""}</div><details class="gear"><summary>数式・単位の書き方</summary><div><div class="tip-box"><b>上付き・下付き・ギリシャ文字</b>は、LaTeX と同じように <code>$</code> で囲んで書きます。<br>
       例:<code>面積 [m$^2$]</code>、<code>$10^{-3}$</code>、<code>$T_{\\mathrm{max}}$</code>、<code>$\\alpha$</code>、<code>$\\Delta T$ [K]</code>、<code>電流 $I$ [$\\mu$A]</code>、<code>[$^\\circ$C]</code></div>
       <button class="btn" id="p_math">∑ 数式の書き方をもっと見る</button></div></details>`;
@@ -243,7 +251,7 @@ const panels = {
   axis: (page, series) => page.axisHTML(series),
 };
 
-function bind(page, tab, body) {
+function bind(page, tab, body, series) {
   const st = page.S.st, on = (sel, ev, fn) => body.querySelectorAll(sel).forEach(n => n.addEventListener(ev, fn));
   if (tab === "data") {
     const rememberDisclosure = (selector, expanded) => on(selector, "toggle", e => {
@@ -306,6 +314,16 @@ function bind(page, tab, body) {
     on("#p_legend_position", "change", e => { st.legendPosition = e.target.value; page.changed(); });
     on("#p_title", "input", e => { st.title = e.target.value; page.changed(); });
     on("[data-label]", "input", e => { st.labels[JSON.parse(e.target.dataset.label)] = e.target.value; page.changed(); });
+    on("[data-move]", "click", e => {
+      const t = e.currentTarget, keys = series.map(s => s.key), i = keys.indexOf(JSON.parse(t.dataset.key)), j = i + +t.dataset.move;
+      if (i < 0 || j < 0 || j >= keys.length) return;
+      [keys[i], keys[j]] = [keys[j], keys[i]];
+      st.legendOrder = keys;
+      page.changed(true);
+      const mine = [...body.querySelectorAll("[data-move]")].filter(b => b.dataset.key === t.dataset.key && !b.disabled);
+      (mine.find(b => b.dataset.move === t.dataset.move) || mine[0])?.focus();
+    });
+    on("#p_legend_reset", "click", () => { delete st.legendOrder; page.changed(true); });
     on("#p_math", "click", () => dialog("数式の書き方", MATH_HELP));
   }
 }

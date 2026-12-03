@@ -462,3 +462,12 @@ dialog.pair-dlg:not([open]) { display: none; }
 .pair-empty { padding: var(--space-5); color: var(--muted); }
 .pair-err { flex: 1; color: var(--danger); font-size: var(--text-small); align-self: center; }
 @media (max-width: 640px) { .pair-fields { grid-template-columns: 1fr; } }
+
+/* 凡例の名前と並び順 */
+.legend-row { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 6px; }
+.legend-row input { flex: 1; min-width: 0; }
+.legend-fixed { flex: 1; min-width: 0; padding: 4px 0; color: var(--muted); overflow-wrap: anywhere; }
+.legend-move { display: inline-flex; flex: none; }
+.legend-move .btn { min-width: 28px; min-height: 28px; padding: 0; border-radius: 0; }
+.legend-move .btn:first-child { border-radius: var(--size-4px) 0 0 var(--size-4px); }
+.legend-move .btn:last-child { border-radius: 0 var(--size-4px) var(--size-4px) 0; margin-left: -1px; }

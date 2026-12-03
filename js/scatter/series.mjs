@@ -45,3 +45,10 @@ export function computeScatterSeries(src, st) {
   series.forEach(s => { delete s.auto; delete s.where; });
   return {series,warns};
 }
+
+// 凡例の並び順。色と点の形は系列についたまま、並びだけを変える。順番を決めていない系列は後ろに足す
+export function orderSeries(series, order) {
+  if (!order?.length) return series;
+  const at = s => { const i = order.indexOf(s.key); return i < 0 ? Infinity : i; };
+  return series.map((s, i) => [s, i]).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map(([s]) => s);
+}
